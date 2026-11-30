@@ -12,3 +12,13 @@ A collection of plugins for the T3 Code plugin build (https://github.com/marcelo
 - Prefer a sidecar (T3 starts the binary) over a standalone server unless the plugin genuinely
   needs to outlive T3 or serve several environments.
 - Add each new plugin to the table in README.md.
+
+## macOS code signing
+
+Every macOS binary a build target here produces is signed with Canticode's Developer ID by
+`scripts/sign.sh <identifier> <path>`, under the fixed identifier
+`com.marcelocantos.<binary file name>` (`com.marcelocantos.t3-usage`,
+`com.marcelocantos.t3-open-with`). Dev and release builds use the same identifier, so one macOS
+privacy grant covers both and survives rebuilds. A missing identity or a signing failure leaves
+the binary ad hoc and says so; it never fails the build. A new macOS binary gets a `sign.sh`
+call in its build target. Release artefacts are not built here, so there is no packaging gate.

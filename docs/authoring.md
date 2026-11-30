@@ -24,6 +24,9 @@ What a plugin can contribute:
   and see every project of the environment. See
   [protocol version 1](https://github.com/marcelocantos/t3code/blob/main/docs/operations/panel-plugins.md#protocol-version-1)
   and [environment panels](https://github.com/marcelocantos/t3code/blob/main/docs/operations/panel-plugins.md#row-actions-surfaces-and-environment-panels).
+  A thread panel that does the job of a built-in thread details item says so with
+  `"supersedes": ["usage"]` rather than asking T3 to change; T3 hides the item only while the
+  panel is shown, and the user can keep it (spec, *Protocol version 1*).
 - **Structured surfaces.** Rows, badges, actions, hover cards and dialogs that T3 renders from
   data. The plugin never supplies executable UI to T3's page. Prefer these; they work everywhere
   and need only `orchestration:read` to view.
@@ -174,8 +177,11 @@ Stop only the processes you started, by the PID you captured.
   `github.com/marcelocantos/t3-plugins/<dir>`. Build and test from the plugin's directory with
   `GOWORK=off`, for example `GOWORK=off go test -race ./...`, so a parent `go.work` cannot change
   the build.
-- Give the plugin a stable `id`. A sidecar entry may use any id, but use
-  `github.com/marcelocantos/t3-plugins/<dir>`, which is also the form discovery requires.
+- Give the plugin a stable `id`. A sidecar entry in `panel-plugins.json` may use any id (e.g.
+  `github.com/marcelocantos/t3-plugins/<dir>`), while a discovered server plugin MUST use a
+  3-segment `host/owner/repo` identity (`PluginIdentity` in `packages/contracts/src/pluginDiscovery.ts`,
+  e.g. `github.com/marcelocantos/t3-<dir>`), because a 4th `+segment` in the manifest filename is
+  parsed as an instance suffix rather than part of the id.
 - Build output goes outside the repo or under `<dir>/bin/`, which `.gitignore` excludes.
 - The plugin's `README.md` says what it does from the user's side, how it decides when that is not
   obvious, how to build it, and the exact `panel-plugins.json` entry (or, for a server, how it
