@@ -1,0 +1,181 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+
+// Command t3-usage is a standalone daemon and T3 Code usage sidebar plugin.
+// It continuously ingests provider usage readings from ~/.t3/caches/*.json into
+// its own SQLite history database, computes Spend Pressure Map bands and
+// learned weekday burn profiles, and serves both the T3 Code panel and
+// GET /api/plan-usage (for the Android widget).
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var version = "dev"
+
+func defaultDBPath() string {
+	stateHome := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(stateHome) {
+		home, _ := os.UserHomeDir()
+		stateHome = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(stateHome, "t3-usage", "usage.sqlite")
+}
+
+func defaultCachesDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".t3", "caches")
+}
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("t3-usage stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	listen := flag.String("listen", "127.0.0.1:13707", "loopback address to listen on")
+	dbPath := flag.String("db", defaultDBPath(), "SQLite database path")
+	cachesDir := flag.String("caches-dir", defaultCachesDir(), "T3 Code provider caches directory")
+	pollInterval := flag.Duration("poll-interval", 15*time.Second, "how often to check T3 provider cache files")
+	publicHosts := flag.String("public-host", "jevons.canticode.com", "comma-separated extra Host headers accepted on /api/plan-usage and /health (for ngrok tunnel)")
+	advertise := flag.Bool("advertise", true, "advertise to local T3 Code environments")
+	importJevons := flag.String("import-jevons-db", "", "optional path to Jevons control-replica.db to import historical usage before serving")
+	importOnly := flag.Bool("import-only", false, "exit after --import-jevons-db completes")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	helpAgent := flag.Bool("help-agent", false, "print machine-readable usage contract and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return nil
+	}
+	if *helpAgent {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"name":            "t3-usage",
+			"plugin_id":       pluginID,
+			"plugin_endpoint": pluginEndpoint,
+			"api_endpoint":    "/api/plan-usage",
+			"default_listen":  "127.0.0.1:13707",
+			"default_db":      defaultDBPath(),
+			"default_caches":  defaultCachesDir(),
+			"flags":           []string{"--listen", "--db", "--caches-dir", "--poll-interval", "--public-host", "--advertise", "--import-jevons-db", "--import-only", "--version", "--help"},
+		})
+	}
+	if flag.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments")
+	}
+
+	store, err := OpenStore(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+
+	if *importJevons != "" {
+		canon, legacy, err := store.ImportJevonsDB(*importJevons)
+		if err != nil {
+			return fmt.Errorf("import jevons db: %w", err)
+		}
+		slog.Info("imported historical usage", "canonical_rows", canon, "legacy_rows", legacy, "source", *importJevons)
+		if *importOnly {
+			return nil
+		}
+	}
+
+	host, _, err := net.SplitHostPort(*listen)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("listen address must use a loopback IP")
+	}
+
+	var extras []string
+	for _, h := range strings.Split(*publicHosts, ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			extras = append(extras, h)
+		}
+	}
+
+	handler, err := NewHandler(ServerOptions{
+		Store:       store,
+		PublicHosts: extras,
+	})
+	if err != nil {
+		return err
+	}
+
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Close() }()
+
+	baseURL := "http://" + listener.Addr().String() + pluginEndpoint
+	if *advertise {
+		cleanup, err := Advertise(baseURL)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := cleanup(); err != nil {
+				slog.Error("remove usage advertisement", "error", err)
+			}
+		}()
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	poller := NewPoller(*cachesDir, store, *pollInterval)
+	// Perform one synchronous scan before serving so first request is warm.
+	poller.PollOnce(time.Now().UTC())
+	go poller.Run(ctx)
+
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    16 << 10,
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(listener) }()
+
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"type":     "ready",
+		"protocol": 1,
+		"url":      "ws://" + listener.Addr().String() + pluginEndpoint,
+	}); err != nil {
+		_ = srv.Close()
+		return err
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdown)
+	}
+}

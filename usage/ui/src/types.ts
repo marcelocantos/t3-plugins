@@ -1,0 +1,70 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+
+export type PlanHistoryPoint = {
+  at: string;
+  remaining_percent: number;
+  band?: string;
+};
+
+export type BurnProfile = {
+  weekday_shares: number[];
+  windows: number;
+  fallback: boolean;
+};
+
+export type PlanWindow = {
+  band?: string | null;
+  pressure?: number | null;
+  provider?: string;
+  name?: string;
+  model?: string | null;
+  remaining_percent?: number | null;
+  used_percent?: number | null;
+  resets_at?: string | null;
+  limit_window_seconds?: number | null;
+  status?: string;
+  history?: PlanHistoryPoint[] | null;
+  burn_profile?: BurnProfile | null;
+};
+
+export type PlanBackend = {
+  provider?: string;
+  status?: string;
+  reason?: string;
+  stale?: boolean;
+  plan_type?: string;
+  fetched_at?: string;
+  success_at?: string;
+  stale_at?: string;
+  attempted_at?: string;
+  next_attempt_at?: string;
+  windows?: PlanWindow[];
+};
+
+export type PlanSnapshot = {
+  at?: string;
+  pending?: boolean;
+  error?: string;
+  backends?: PlanBackend[];
+};
+
+export function usedPercentOf(w: {
+  used_percent?: number | null;
+  remaining_percent?: number | null;
+}): number | null {
+  const used = w.used_percent;
+  if (typeof used === 'number' && Number.isFinite(used)) return Math.min(100, Math.max(0, used));
+  const rem = w.remaining_percent;
+  if (typeof rem === 'number' && Number.isFinite(rem)) return Math.min(100, Math.max(0, 100 - rem));
+  return null;
+}
+
+export function gaugeFillPercent(w: {
+  used_percent?: number | null;
+  remaining_percent?: number | null;
+}): number {
+  const rem = w.remaining_percent;
+  if (typeof rem === 'number' && Number.isFinite(rem) && rem <= 0) return 0;
+  return usedPercentOf(w) ?? 0;
+}

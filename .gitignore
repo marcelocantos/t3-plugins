@@ -1,5 +1,7 @@
 /*/t3-open-with
 /dist/
+/*/ui/node_modules/
+/*/ui/dist/
 .DS_Store
 .vscode/
 .idea/
