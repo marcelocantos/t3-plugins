@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -21,16 +23,40 @@ import (
 const (
 	defaultStaleAfter = 15 * time.Minute
 	maxHistoryPoints  = 80
-	burnCacheTTL      = 5 * time.Minute
 )
 
-// Store persists provider readings and historical traces in SQLite.
+// providerMem is one provider_state row kept in memory.
+type providerMem struct {
+	provider    string
+	status      string
+	reason      string
+	planType    string
+	attemptedAt string
+	successAt   string
+	reading     StoredReading
+}
+
+// histRow is one usage_history row, in observed_at order per provider.
+type histRow struct {
+	observedAt string
+	reading    StoredReading
+}
+
+// Store persists provider readings in SQLite and serves the usage snapshot
+// from memory. SQLite is the audit trail and the image a restart reloads.
 type Store struct {
 	db *sql.DB
 
-	mu            sync.Mutex
-	burnProfiles  map[string]BurnProfile
-	burnProfileAt time.Time
+	mu       sync.Mutex
+	states   map[string]*providerMem
+	history  map[string][]histRow
+	canon    []burnSample
+	legacy   []burnSample
+	profiles map[string]BurnProfile
+
+	// served is the pre-encoded snapshot. Readers load the pointer and write
+	// the bytes; a publisher stores a new slice and never mutates the old one.
+	served atomic.Pointer[[]byte]
 }
 
 // OpenStore opens (or creates) the SQLite database at path.
@@ -53,7 +79,18 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	s := &Store{db: db}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.reloadMemory(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.publishLocked(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *Store) Close() error {
@@ -99,12 +136,21 @@ CREATE INDEX IF NOT EXISTS idx_legacy_history_series
 }
 
 // RecordReading persists a normalized provider observation.
+// The bool is true when a usage_history row was inserted (available readings)
+// and always true for an unavailable reading, matching the historical contract.
+// The served snapshot is rebuilt only when provider state or history changes.
 // When status=="available" with windows, it appends to usage_history (deduped by
 // provider+observed_at) and updates provider_state.
 // When status=="unavailable", it updates provider_state's status/reason/attempted_at
 // while retaining the last good reading_json and success_at so clients can render
 // hatched last-known bars with the failure reason.
 func (s *Store) RecordReading(r StoredReading) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recordReading(r)
+}
+
+func (s *Store) recordReading(r StoredReading) (bool, error) {
 	if r.Provider == "" {
 		return false, fmt.Errorf("provider is required")
 	}
@@ -146,13 +192,17 @@ func (s *Store) RecordReading(r StoredReading) (bool, error) {
 		// (or if no prior success exists).
 		var prevSuccess string
 		_ = tx.QueryRow(`SELECT success_at FROM provider_state WHERE provider = ?`, r.Provider).Scan(&prevSuccess)
+		older := false
 		if prevSuccess != "" {
 			if prevT, err := parseRFC3339(prevSuccess); err == nil && observed.Before(prevT) {
-				if err := tx.Commit(); err != nil {
-					return false, err
-				}
-				return inserted > 0, nil
+				older = true
 			}
+		}
+		if older {
+			if err := tx.Commit(); err != nil {
+				return false, err
+			}
+			return s.afterWrite(r, attemptedISO, observedISO, inserted > 0, false, false)
 		}
 
 		_, err = tx.Exec(`
@@ -172,7 +222,7 @@ func (s *Store) RecordReading(r StoredReading) (bool, error) {
 		if err := tx.Commit(); err != nil {
 			return false, err
 		}
-		return inserted > 0, nil
+		return s.afterWrite(r, attemptedISO, observedISO, inserted > 0, true, false)
 	}
 
 	// Unavailable reading: keep last-known windows/success_at if any exist.
@@ -196,7 +246,7 @@ func (s *Store) RecordReading(r StoredReading) (bool, error) {
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	return true, nil
+	return s.afterWrite(r, attemptedISO, observedISO, false, false, true)
 }
 
 // ImportJevonsDB copies canonical and legacy usage history from a Jevons
@@ -288,32 +338,15 @@ func (s *Store) ImportJevonsDB(srcPath string) (canonicalCount, legacyCount int,
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
-	s.InvalidateBurnProfiles()
-	return canonicalCount, legacyCount, nil
-}
-
-func (s *Store) InvalidateBurnProfiles() {
 	s.mu.Lock()
-	s.burnProfileAt = time.Time{}
-	s.mu.Unlock()
-}
-
-func (s *Store) cachedBurnProfiles(now time.Time) map[string]BurnProfile {
-	s.mu.Lock()
-	if !s.burnProfileAt.IsZero() && now.Sub(s.burnProfileAt) < burnCacheTTL {
-		out := s.burnProfiles
-		s.mu.Unlock()
-		return out
+	defer s.mu.Unlock()
+	if err := s.reloadMemory(); err != nil {
+		return 0, 0, err
 	}
-	s.mu.Unlock()
-
-	profiles := MineBurnProfiles(s.db, now)
-
-	s.mu.Lock()
-	s.burnProfiles = profiles
-	s.burnProfileAt = now
-	s.mu.Unlock()
-	return profiles
+	if err := s.publishLocked(); err != nil {
+		return 0, 0, err
+	}
+	return canonicalCount, legacyCount, nil
 }
 
 var providerOrder = map[string]int{
@@ -324,49 +357,48 @@ var providerOrder = map[string]int{
 	"antigravity": 4,
 }
 
-// Snapshot builds the complete /api/plan-usage payload from SQLite.
+// Snapshot builds the served payload from memory. now is ignored: the payload
+// does not depend on the clock. Callers pass a time so existing tests keep
+// their call shape.
 func (s *Store) Snapshot(now time.Time) (PlanSnapshot, error) {
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	now = now.UTC()
+	_ = now
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshotLocked(), nil
+}
 
-	type stateRow struct {
-		provider    string
-		status      string
-		reason      string
-		planType    string
-		attemptedAt string
-		successAt   string
-		readingJSON string
+// ServedSnapshot is the pre-encoded JSON a request writes, including the
+// trailing newline from encoding/json.Encoder. It does not touch the database.
+func (s *Store) ServedSnapshot() []byte {
+	p := s.served.Load()
+	if p == nil {
+		return nil
 	}
+	return *p
+}
 
-	rows, err := s.db.Query(`
-		SELECT provider, status, reason, plan_type, attempted_at, success_at, reading_json
-		FROM provider_state
-		WHERE provider <> 'bedrock'
-	`)
-	if err != nil {
-		return PlanSnapshot{}, err
+func (s *Store) publishLocked() error {
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(s.snapshotLocked()); err != nil {
+		return err
 	}
-	var states []stateRow
-	for rows.Next() {
-		var r stateRow
-		if err := rows.Scan(&r.provider, &r.status, &r.reason, &r.planType, &r.attemptedAt, &r.successAt, &r.readingJSON); err != nil {
-			continue
-		}
-		states = append(states, r)
-	}
-	_ = rows.Close()
+	body := bytes.Clone(buf.Bytes())
+	s.served.Store(&body)
+	return nil
+}
 
-	if len(states) == 0 {
+func (s *Store) snapshotLocked() PlanSnapshot {
+	if len(s.states) == 0 {
 		return PlanSnapshot{
 			At:       "0001-01-01T00:00:00Z",
 			Pending:  true,
 			Backends: []PlanBackend{},
-		}, nil
+		}
 	}
-
+	states := make([]*providerMem, 0, len(s.states))
+	for _, st := range s.states {
+		states = append(states, st)
+	}
 	sort.Slice(states, func(i, j int) bool {
 		ri, oki := providerOrder[states[i].provider]
 		if !oki {
@@ -382,39 +414,24 @@ func (s *Store) Snapshot(now time.Time) (PlanSnapshot, error) {
 		return states[i].provider < states[j].provider
 	})
 
-	profiles := s.cachedBurnProfiles(now)
 	var latestAttempt time.Time
 	backends := make([]PlanBackend, 0, len(states))
-
 	for _, st := range states {
-		var reading StoredReading
-		_ = json.Unmarshal([]byte(st.readingJSON), &reading)
-
+		reading := st.reading
 		attemptedTime, _ := parseRFC3339(st.attemptedAt)
 		if attemptedTime.After(latestAttempt) {
 			latestAttempt = attemptedTime
 		}
 		successTime, hasSuccess := parseRFC3339(st.successAt)
 		fetchedAt := "0001-01-01T00:00:00Z"
-		var ageSeconds int64
 		var staleAt time.Time
-		stale := st.status != "available"
 		if hasSuccess == nil && !successTime.IsZero() {
 			fetchedAt = st.successAt
-			if d := now.Sub(successTime); d > 0 {
-				ageSeconds = int64(d.Seconds())
-			}
 			staleAt = successTime.Add(defaultStaleAfter)
-			if now.Sub(successTime) > defaultStaleAfter {
-				stale = true
-			}
-		} else {
-			stale = true
 		}
 
-		// Compute earliest observation bound needed for this provider's current windows.
 		firstObs := earliestObservationBound(reading.Windows)
-		histByKey := s.loadWindowHistory(st.provider, reading.Windows, firstObs)
+		histByKey := windowHistory(st.provider, s.history[st.provider], reading.Windows, firstObs)
 
 		planWindows := make([]PlanWindow, 0, len(reading.Windows))
 		for _, sw := range reading.Windows {
@@ -425,9 +442,6 @@ func (s *Store) Snapshot(now time.Time) (PlanSnapshot, error) {
 				iso := sw.ResetsAt.UTC().Format(time.RFC3339Nano)
 				resetsPtr = &iso
 				period = resetBucket(sw.ResetsAt.UTC())
-				if sw.ResetsAt.Before(now) {
-					stale = true
-				}
 				if staleAt.IsZero() || sw.ResetsAt.Before(staleAt) {
 					staleAt = sw.ResetsAt.UTC()
 				}
@@ -450,7 +464,7 @@ func (s *Store) Snapshot(now time.Time) (PlanSnapshot, error) {
 				series = []PlanHistoryPoint{}
 			}
 
-			bp, ok := profiles[burnKey(st.provider, wName)]
+			bp, ok := s.profiles[burnKey(st.provider, wName)]
 			if !ok {
 				bp = BurnProfile{Fallback: true}
 			}
@@ -475,7 +489,6 @@ func (s *Store) Snapshot(now time.Time) (PlanSnapshot, error) {
 		if !staleAt.IsZero() {
 			staleAtStr = staleAt.UTC().Format(time.RFC3339)
 		}
-
 		backends = append(backends, PlanBackend{
 			Provider:    st.provider,
 			Status:      st.status,
@@ -484,9 +497,8 @@ func (s *Store) Snapshot(now time.Time) (PlanSnapshot, error) {
 			FetchedAt:   fetchedAt,
 			SuccessAt:   st.successAt,
 			AttemptedAt: st.attemptedAt,
-			Stale:       stale,
+			Stale:       st.status != "available",
 			StaleAt:     staleAtStr,
-			AgeSeconds:  ageSeconds,
 			Windows:     planWindows,
 		})
 	}
@@ -499,7 +511,7 @@ func (s *Store) Snapshot(now time.Time) (PlanSnapshot, error) {
 		At:       atStr,
 		Pending:  false,
 		Backends: backends,
-	}, nil
+	}
 }
 
 type histKey struct {
@@ -531,7 +543,7 @@ func earliestObservationBound(windows []StoredWindow) string {
 	return minBound.UTC().Format("2006-01-02T15:04:05")
 }
 
-func (s *Store) loadWindowHistory(provider string, currentWindows []StoredWindow, firstObs string) map[histKey][]PlanHistoryPoint {
+func windowHistory(provider string, rows []histRow, currentWindows []StoredWindow, firstObs string) map[histKey][]PlanHistoryPoint {
 	out := map[histKey][]PlanHistoryPoint{}
 	if len(currentWindows) == 0 {
 		return out
@@ -561,27 +573,12 @@ func (s *Store) loadWindowHistory(provider string, currentWindows []StoredWindow
 		return histKey{}, false
 	}
 
-	rows, err := s.db.Query(`
-		SELECT observed_at, reading_json
-		FROM usage_history
-		WHERE provider = ? AND observed_at >= ?
-		ORDER BY observed_at ASC
-	`, provider, firstObs)
-	if err != nil {
-		return out
+	start := 0
+	if firstObs != "" {
+		start = sort.Search(len(rows), func(i int) bool { return rows[i].observedAt >= firstObs })
 	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var observedAt, readingJSON string
-		if err := rows.Scan(&observedAt, &readingJSON); err != nil {
-			continue
-		}
-		var r StoredReading
-		if err := json.Unmarshal([]byte(readingJSON), &r); err != nil {
-			continue
-		}
-		for _, w := range r.Windows {
+	for _, row := range rows[start:] {
+		for _, w := range row.reading.Windows {
 			if w.RemainingPercent == nil {
 				continue
 			}
@@ -599,13 +596,292 @@ func (s *Store) loadWindowHistory(provider string, currentWindows []StoredWindow
 				band = PlanBandOK
 			}
 			out[key] = append(out[key], PlanHistoryPoint{
-				At:               observedAt,
+				At:               row.observedAt,
 				RemainingPercent: *w.RemainingPercent,
 				Band:             band,
 			})
 		}
 	}
 	return out
+}
+
+// afterWrite mirrors a committed reading into memory and republishes the
+// snapshot when that changes the bytes. updateState is false for an available
+// reading older than the stored success. unavailable is the status-only update.
+func (s *Store) afterWrite(r StoredReading, attemptedISO, observedISO string, inserted, updateState, unavailable bool) (bool, error) {
+	samplesAdded := 0
+	if inserted {
+		samplesAdded = s.addHistoryLocked(r.Provider, observedISO, cloneReading(r))
+	}
+	stateChanged := false
+	if unavailable {
+		stateChanged = s.putUnavailableLocked(r, attemptedISO, observedISO)
+	} else if updateState {
+		stateChanged = s.putAvailableLocked(r, attemptedISO, observedISO)
+	}
+	if samplesAdded > 0 {
+		s.recomputeProfilesLocked()
+	}
+	if inserted || stateChanged {
+		if err := s.publishLocked(); err != nil {
+			return false, err
+		}
+	}
+	if unavailable {
+		return true, nil
+	}
+	return inserted, nil
+}
+
+func (s *Store) putAvailableLocked(r StoredReading, attemptedISO, observedISO string) bool {
+	if s.states == nil {
+		s.states = map[string]*providerMem{}
+	}
+	prev := s.states[r.Provider]
+	planType := r.PlanType
+	if planType == "" && prev != nil {
+		planType = prev.planType
+	}
+	reading := cloneReading(r)
+	if prev != nil && prev.status == "available" && prev.reason == "" && prev.planType == planType &&
+		prev.attemptedAt == attemptedISO && prev.successAt == observedISO && readingSame(prev.reading, reading) {
+		return false
+	}
+	s.states[r.Provider] = &providerMem{
+		provider:    r.Provider,
+		status:      "available",
+		planType:    planType,
+		attemptedAt: attemptedISO,
+		successAt:   observedISO,
+		reading:     reading,
+	}
+	return true
+}
+
+func (s *Store) putUnavailableLocked(r StoredReading, attemptedISO, observedISO string) bool {
+	if s.states == nil {
+		s.states = map[string]*providerMem{}
+	}
+	prev := s.states[r.Provider]
+	if prev == nil {
+		observed := r.ObservedAt
+		if observed.IsZero() {
+			if t, err := parseRFC3339(observedISO); err == nil {
+				observed = t
+			}
+		}
+		s.states[r.Provider] = &providerMem{
+			provider:    r.Provider,
+			status:      "unavailable",
+			reason:      r.Reason,
+			planType:    r.PlanType,
+			attemptedAt: attemptedISO,
+			reading: StoredReading{
+				Provider:   r.Provider,
+				Status:     "unavailable",
+				Reason:     r.Reason,
+				ObservedAt: observed,
+			},
+		}
+		return true
+	}
+	if prev.status == "unavailable" && prev.reason == r.Reason && prev.attemptedAt == attemptedISO {
+		return false
+	}
+	prev.status = "unavailable"
+	prev.reason = r.Reason
+	prev.attemptedAt = attemptedISO
+	return true
+}
+
+func (s *Store) addHistoryLocked(provider, observedAt string, reading StoredReading) int {
+	if s.history == nil {
+		s.history = map[string][]histRow{}
+	}
+	rows := s.history[provider]
+	i := sort.Search(len(rows), func(i int) bool { return rows[i].observedAt >= observedAt })
+	if i < len(rows) && rows[i].observedAt == observedAt {
+		return 0
+	}
+	rows = append(rows, histRow{})
+	copy(rows[i+1:], rows[i:])
+	rows[i] = histRow{observedAt: observedAt, reading: reading}
+	s.history[provider] = rows
+	samples := burnSamplesOf(provider, observedAt, reading)
+	s.canon = append(s.canon, samples...)
+	return len(samples)
+}
+
+func (s *Store) recomputeProfilesLocked() {
+	samples := make([]burnSample, 0, len(s.canon)+len(s.legacy))
+	samples = append(samples, s.canon...)
+	samples = append(samples, s.legacy...)
+	s.profiles = calculateBurnProfiles(samples)
+}
+
+func (s *Store) reloadMemory() error {
+	states := map[string]*providerMem{}
+	rows, err := s.db.Query(`
+		SELECT provider, status, reason, plan_type, attempted_at, success_at, reading_json
+		FROM provider_state
+		WHERE provider <> 'bedrock'
+	`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var st providerMem
+		var readingJSON string
+		if err := rows.Scan(&st.provider, &st.status, &st.reason, &st.planType, &st.attemptedAt, &st.successAt, &readingJSON); err != nil {
+			continue
+		}
+		_ = json.Unmarshal([]byte(readingJSON), &st.reading)
+		states[st.provider] = &st
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
+	history := map[string][]histRow{}
+	var canon []burnSample
+	hrows, err := s.db.Query(`SELECT provider, observed_at, reading_json FROM usage_history ORDER BY id ASC`)
+	if err != nil {
+		return err
+	}
+	for hrows.Next() {
+		var provider, observedAt, readingJSON string
+		if err := hrows.Scan(&provider, &observedAt, &readingJSON); err != nil {
+			continue
+		}
+		var reading StoredReading
+		if err := json.Unmarshal([]byte(readingJSON), &reading); err != nil {
+			continue
+		}
+		history[provider] = append(history[provider], histRow{observedAt: observedAt, reading: reading})
+		canon = append(canon, burnSamplesOf(provider, observedAt, reading)...)
+	}
+	if err := hrows.Err(); err != nil {
+		_ = hrows.Close()
+		return err
+	}
+	_ = hrows.Close()
+	for provider, rows := range history {
+		sort.Slice(rows, func(i, j int) bool { return rows[i].observedAt < rows[j].observedAt })
+		history[provider] = rows
+	}
+
+	var legacy []burnSample
+	lrows, err := s.db.Query(`
+		SELECT provider, window, fetched_at, resets_key, remaining
+		FROM legacy_history
+		WHERE resets_key <> ''
+		ORDER BY id ASC
+	`)
+	if err != nil {
+		return err
+	}
+	for lrows.Next() {
+		var provider, window, fetchedAt, resetsKey string
+		var remaining float64
+		if err := lrows.Scan(&provider, &window, &fetchedAt, &resetsKey, &remaining); err != nil {
+			continue
+		}
+		sample, ok := legacySample(provider, window, fetchedAt, resetsKey, remaining)
+		if !ok {
+			continue
+		}
+		legacy = append(legacy, sample)
+	}
+	if err := lrows.Err(); err != nil {
+		_ = lrows.Close()
+		return err
+	}
+	_ = lrows.Close()
+
+	s.states = states
+	s.history = history
+	s.canon = canon
+	s.legacy = legacy
+	s.recomputeProfilesLocked()
+	return nil
+}
+
+func burnSamplesOf(provider, observedAt string, reading StoredReading) []burnSample {
+	at, err := parseRFC3339(observedAt)
+	if err != nil {
+		return nil
+	}
+	var out []burnSample
+	for _, w := range reading.Windows {
+		if w.RemainingPercent == nil || w.ResetsAt == nil || math.IsNaN(*w.RemainingPercent) {
+			continue
+		}
+		out = append(out, burnSample{
+			at:        at,
+			reset:     w.ResetsAt.UTC(),
+			remaining: *w.RemainingPercent,
+			provider:  provider,
+			window:    canonicalWindowName(provider, w.Name, w.Model, float64(w.LimitWindow)),
+			model:     w.Model,
+			canonical: true,
+		})
+	}
+	return out
+}
+
+func legacySample(provider, window, fetchedAt, resetsKey string, remaining float64) (burnSample, bool) {
+	if math.IsNaN(remaining) {
+		return burnSample{}, false
+	}
+	at, err1 := parseRFC3339(fetchedAt)
+	reset, err2 := parseRFC3339(resetsKey)
+	if err1 != nil || err2 != nil {
+		return burnSample{}, false
+	}
+	return burnSample{
+		at:        at,
+		reset:     reset,
+		remaining: remaining,
+		provider:  provider,
+		window:    window,
+	}, true
+}
+
+func cloneReading(r StoredReading) StoredReading {
+	if len(r.Windows) == 0 {
+		r.Windows = nil
+		return r
+	}
+	wins := make([]StoredWindow, len(r.Windows))
+	for i, w := range r.Windows {
+		wins[i] = w
+		if w.UsedPercent != nil {
+			v := *w.UsedPercent
+			wins[i].UsedPercent = &v
+		}
+		if w.RemainingPercent != nil {
+			v := *w.RemainingPercent
+			wins[i].RemainingPercent = &v
+		}
+		if w.Pressure != nil {
+			v := *w.Pressure
+			wins[i].Pressure = &v
+		}
+		if w.ResetsAt != nil {
+			t := w.ResetsAt.UTC()
+			wins[i].ResetsAt = &t
+		}
+	}
+	r.Windows = wins
+	return r
+}
+
+func readingSame(a, b StoredReading) bool {
+	ab, err1 := json.Marshal(a)
+	bb, err2 := json.Marshal(b)
+	return err1 == nil && err2 == nil && bytes.Equal(ab, bb)
 }
 
 func downsampleHistory(points []PlanHistoryPoint, limit int) []PlanHistoryPoint {

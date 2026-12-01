@@ -4,8 +4,6 @@
 package main
 
 import (
-	"database/sql"
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -18,90 +16,6 @@ type burnSample struct {
 	remaining               float64
 	provider, window, model string
 	canonical               bool
-}
-
-// MineBurnProfiles reads completed day-scale windows from usage_history and
-// legacy_history to learn a UTC weekday spend curve per (provider, window).
-func MineBurnProfiles(db *sql.DB, now time.Time) map[string]BurnProfile {
-	result := map[string]BurnProfile{}
-	if db == nil {
-		return result
-	}
-	var samples []burnSample
-
-	rows, err := db.Query(`
-		SELECT h.provider, h.observed_at,
-		       json_extract(w.value, '$.name'),
-		       COALESCE(json_extract(w.value, '$.model'), ''),
-		       json_extract(w.value, '$.resets_at'),
-		       json_extract(w.value, '$.remaining_percent'),
-		       COALESCE(json_extract(w.value, '$.limit_window'), 0)
-		FROM usage_history h
-		JOIN json_each(h.reading_json, '$.windows') w
-		WHERE json_extract(w.value, '$.remaining_percent') IS NOT NULL
-		  AND json_extract(w.value, '$.resets_at') IS NOT NULL
-	`)
-	if err != nil {
-		return result
-	}
-	for rows.Next() {
-		var provider, atStr, name, model, resetStr string
-		var rem, limitNanos float64
-		if err := rows.Scan(&provider, &atStr, &name, &model, &resetStr, &rem, &limitNanos); err != nil {
-			continue
-		}
-		if math.IsNaN(rem) {
-			continue
-		}
-		t, err1 := parseRFC3339(atStr)
-		r, err2 := parseRFC3339(resetStr)
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		samples = append(samples, burnSample{
-			at:        t,
-			reset:     r,
-			remaining: rem,
-			provider:  provider,
-			window:    canonicalWindowName(provider, name, model, limitNanos),
-			model:     model,
-			canonical: true,
-		})
-	}
-	_ = rows.Close()
-
-	legacyRows, err := db.Query(`
-		SELECT provider, window, fetched_at, resets_key, remaining
-		FROM legacy_history
-		WHERE resets_key <> ''
-	`)
-	if err == nil {
-		for legacyRows.Next() {
-			var provider, win, atStr, resetStr string
-			var rem float64
-			if err := legacyRows.Scan(&provider, &win, &atStr, &resetStr, &rem); err != nil {
-				continue
-			}
-			if math.IsNaN(rem) {
-				continue
-			}
-			t, err1 := parseRFC3339(atStr)
-			r, err2 := parseRFC3339(resetStr)
-			if err1 != nil || err2 != nil {
-				continue
-			}
-			samples = append(samples, burnSample{
-				at:        t,
-				reset:     r,
-				remaining: rem,
-				provider:  provider,
-				window:    win,
-			})
-		}
-		_ = legacyRows.Close()
-	}
-
-	return calculateBurnProfiles(samples, now)
 }
 
 func canonicalWindowName(provider, name, model string, limitNanos float64) string {
@@ -131,7 +45,16 @@ func burnWindowDuration(name string) time.Duration {
 	}
 }
 
-func calculateBurnProfiles(samples []burnSample, now time.Time) map[string]BurnProfile {
+func calculateBurnProfiles(samples []burnSample) map[string]BurnProfile {
+	// reset.After(asOf) is the old wall-clock cutoff (reset.After(now)): a period
+	// still inside its allowance is not a finished weekday curve. asOf is the
+	// newest ingested sample, so the curve changes only when a sample arrives.
+	var asOf time.Time
+	for _, s := range samples {
+		if s.at.After(asOf) {
+			asOf = s.at
+		}
+	}
 	type period struct {
 		key       string
 		canonical bool
@@ -140,7 +63,7 @@ func calculateBurnProfiles(samples []burnSample, now time.Time) map[string]BurnP
 	groups := map[string]*period{}
 	for _, s := range samples {
 		duration := burnWindowDuration(s.window)
-		if duration == 0 || s.reset.After(now) || s.reset.Before(s.at) || s.at.Before(s.reset.Add(-duration-resetsKeyBucket)) {
+		if duration == 0 || s.reset.After(asOf) || s.reset.Before(s.at) || s.at.Before(s.reset.Add(-duration-resetsKeyBucket)) {
 			continue
 		}
 		id := burnKey(s.provider, s.window) + "/" + s.model + "/" + s.reset.Round(resetsKeyBucket).UTC().Format(time.RFC3339)
@@ -161,7 +84,15 @@ func calculateBurnProfiles(samples []burnSample, now time.Time) map[string]BurnP
 
 	totals := map[string][7]float64{}
 	counts := map[string]int{}
-	for _, g := range groups {
+	// Sorted period ids keep the float sums stable across restarts. Map
+	// iteration order would change the last bits of a share.
+	ids := make([]string, 0, len(groups))
+	for id := range groups {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		g := groups[id]
 		pts := g.points
 		if len(pts) < 2 {
 			continue

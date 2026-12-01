@@ -3,9 +3,9 @@
 
 // Command t3-usage is a standalone daemon and T3 Code usage sidebar plugin.
 // It continuously ingests provider usage readings from ~/.t3/caches/*.json into
-// its own SQLite history database, computes Spend Pressure Map bands and
-// learned weekday burn profiles, and serves both the T3 Code panel and
-// GET /api/plan-usage (for the Android widget).
+// its own SQLite history database and serves a snapshot encoded when that data
+// changes, both to the T3 Code panel and at GET /api/plan-usage (for the
+// Android widget).
 package main
 
 import (

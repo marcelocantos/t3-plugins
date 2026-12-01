@@ -33,8 +33,11 @@ var uiDist embed.FS
 type ServerOptions struct {
 	Store       *Store
 	PublicHosts []string
-	Now         func() time.Time
 }
+
+// snapshotUnavailable is the only error body the snapshot routes write.
+// It is pre-encoded so a request never calls encoding/json.
+var snapshotUnavailable = []byte("{\"error\":\"could not read usage database\"}\n")
 
 // NewHandler constructs the HTTP handler serving:
 //   - GET /plugins/t3 (T3 discovery probe + WebSocket panel protocol)
@@ -47,10 +50,6 @@ func NewHandler(opts ServerOptions) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = func() time.Time { return time.Now().UTC() }
-	}
 	allowedPublic := map[string]bool{}
 	for _, h := range opts.PublicHosts {
 		h = strings.ToLower(strings.TrimSpace(h))
@@ -62,13 +61,13 @@ func NewHandler(opts ServerOptions) (http.Handler, error) {
 	writeSnapshot := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
-		snap, err := opts.Store.Snapshot(nowFn())
-		if err != nil {
+		body := opts.Store.ServedSnapshot()
+		if len(body) == 0 {
 			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "could not read usage database"})
+			_, _ = w.Write(snapshotUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(snap)
+		_, _ = w.Write(body)
 	}
 
 	mux := http.NewServeMux()

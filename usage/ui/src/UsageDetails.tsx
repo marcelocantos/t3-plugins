@@ -4,7 +4,7 @@
 import { BurnChart } from './BurnChart';
 import { CompanyMark } from './companyMark';
 import { humanDuration, pct, rolloverCell, windowLabel } from './format';
-import { formatWindow, readingWindow } from './pace';
+import { formatWindow, providerIsStale, readingWindow } from './pace';
 import { usedPercentOf, type PlanBackend } from './types';
 
 export const providerNames: Record<string, string> = {
@@ -29,7 +29,7 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
           </tr>
         </thead>
         {backends.map((backend, index) => {
-          const stale = disconnected || !!backend.stale || backend.status !== 'available';
+          const stale = providerIsStale(backend, disconnected, now);
           const windows = backend.windows?.length ? backend.windows : [null];
           const label = providerNames[backend.provider || ''] || backend.provider || 'Provider';
           return (
@@ -64,7 +64,7 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
       </table>
       {backends.map((backend, index) => {
         const at = Date.parse(backend.success_at || '');
-        const stale = disconnected || !!backend.stale || backend.status !== 'available';
+        const stale = providerIsStale(backend, disconnected, now);
         const label = providerNames[backend.provider || ''] || backend.provider || 'provider';
         return (
           <div className="usage-detail-note" key={`${backend.provider}-${index}`}>

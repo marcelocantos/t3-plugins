@@ -185,7 +185,7 @@ func TestStoreHistoryRetentionAndBurnProfiles(t *testing.T) {
 	}
 	defer store.Close()
 
-	// Seed 3 completed weekly periods so MineBurnProfiles produces a non-fallback curve.
+	// Seed 3 completed weekly periods so burn profiles produce a non-fallback curve.
 	base := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	for week := 3; week >= 1; week-- {
 		reset := base.Add(-time.Duration(week-1) * 7 * 24 * time.Hour).Add(-2 * time.Hour)
@@ -369,7 +369,6 @@ func TestServerProtocolAndSecurity(t *testing.T) {
 	handler, err := NewHandler(ServerOptions{
 		Store:       store,
 		PublicHosts: []string{"jevons.canticode.com"},
-		Now:         func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)

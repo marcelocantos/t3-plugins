@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CompanyMark } from './companyMark';
-import { formatWindow, readingWindow } from './pace';
+import { formatWindow, providerIsStale, readingWindow } from './pace';
 import { gaugeFillPercent, usedPercentOf, type PlanBackend, type PlanSnapshot, type PlanWindow } from './types';
 import { providerNames, UsageDetails } from './UsageDetails';
 import './usage.css';
@@ -62,7 +62,7 @@ function Provider({ backend, disconnected, now }: { backend: PlanBackend; discon
   const name = backend.provider || 'Unknown provider';
   const label = providerNames[name] || name;
   const windows = Array.isArray(backend.windows) ? backend.windows : [];
-  const stale = disconnected || !!backend.stale || backend.status !== 'available';
+  const stale = providerIsStale(backend, disconnected, now);
   return (
     <section className={`plan-group ${stale ? 'plan-stale' : ''}`} aria-label={label}>
       <span className="plan-icon" title={label}>

@@ -51,6 +51,19 @@ export function isUntouchedUsage(used: number | null | undefined): boolean {
   return typeof used === 'number' && Number.isFinite(used) && used < OPEN_USED_PERCENT;
 }
 
+// providerIsStale is the panel's last-known paint. stale_at is a deadline the
+// panel compares with its own clock; the served blob does not move as time passes.
+export function providerIsStale(
+  backend: { status?: string; stale?: boolean; stale_at?: string },
+  disconnected: boolean,
+  now: number,
+): boolean {
+  if (disconnected || backend.status !== 'available' || backend.stale) return true;
+  if (!backend.stale_at) return false;
+  const deadline = Date.parse(backend.stale_at);
+  return Number.isFinite(deadline) && now >= deadline;
+}
+
 export function readingWindow(w: PlanWindow, stale: boolean): PlanWindow {
   if (!stale || w.band) return w;
   let latest: PlanHistoryPoint | undefined;

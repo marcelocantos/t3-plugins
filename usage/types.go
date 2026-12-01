@@ -73,18 +73,19 @@ type PlanWindow struct {
 
 // PlanBackend is one provider entry in the served /api/plan-usage snapshot.
 type PlanBackend struct {
-	Provider      string       `json:"provider"`
-	Status        string       `json:"status"`
-	Reason        string       `json:"reason"`
-	PlanType      string       `json:"plan_type"`
-	FetchedAt     string       `json:"fetched_at"`
-	SuccessAt     string       `json:"success_at"`
-	AttemptedAt   string       `json:"attempted_at"`
-	NextAttemptAt string       `json:"next_attempt_at"`
-	Stale         bool         `json:"stale"`
-	StaleAt       string       `json:"stale_at"`
-	AgeSeconds    int64        `json:"age_seconds"`
-	Windows       []PlanWindow `json:"windows"`
+	Provider      string `json:"provider"`
+	Status        string `json:"status"`
+	Reason        string `json:"reason"`
+	PlanType      string `json:"plan_type"`
+	FetchedAt     string `json:"fetched_at"`
+	SuccessAt     string `json:"success_at"`
+	AttemptedAt   string `json:"attempted_at"`
+	NextAttemptAt string `json:"next_attempt_at"`
+	// Stale is true only when Status is not "available". Time passing and a
+	// window reset do not change it; clients compare StaleAt with their clock.
+	Stale   bool         `json:"stale"`
+	StaleAt string       `json:"stale_at"`
+	Windows []PlanWindow `json:"windows"`
 }
 
 // PlanSnapshot is the wire payload returned by GET /api/plan-usage and
