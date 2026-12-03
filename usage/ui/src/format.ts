@@ -58,9 +58,8 @@ function formatInstantParts(at: Date, opts: Intl.DateTimeFormatOptions): string 
 }
 
 // Hover label for a burn chart: the time of day, plus the weekday for windows longer than a
-// day, and the weekday and date for windows longer than a week. The date follows the viewer's
-// locale (d/m or m/d); the rest keeps the panel's fixed en-GB style.
-export function burnInstant(ms: number, windowSeconds: number | null, timeZone?: string, locale?: string): string {
+// day, and the weekday, month name and day for windows longer than a week ("Th Dec 3 11:37").
+export function burnInstant(ms: number, windowSeconds: number | null, timeZone?: string): string {
   const day = HOURS_PER_DAY * MINUTES_PER_HOUR * SECONDS_PER_MINUTE;
   const seconds = windowSeconds ?? 0;
   const at = new Date(ms);
@@ -68,7 +67,8 @@ export function burnInstant(ms: number, windowSeconds: number | null, timeZone?:
   if (seconds <= day) return time;
   const weekday = formatInstantParts(at, { timeZone, weekday: 'short' });
   if (seconds <= DAYS_PER_WEEK * day) return `${weekday}${NARROW_NBSP}${time}`;
-  const date = new Intl.DateTimeFormat(locale, { timeZone, day: 'numeric', month: 'numeric' }).format(at);
+  const month = formatInstantParts(at, { timeZone, month: 'short' });
+  const date = `${month}${NARROW_NBSP}${formatInstantParts(at, { timeZone, day: 'numeric' })}`;
   return `${weekday}${NARROW_NBSP}${date}${NARROW_NBSP}${time}`;
 }
 
