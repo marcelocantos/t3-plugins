@@ -58,14 +58,18 @@ function formatInstantParts(at: Date, opts: Intl.DateTimeFormatOptions): string 
 }
 
 // Hover label for a burn chart: the time of day, plus the weekday for windows longer than a
-// day, and the weekday and day/month for windows longer than a week.
-export function burnInstant(ms: number, windowSeconds: number | null, timeZone?: string): string {
+// day, and the weekday and date for windows longer than a week. The date follows the viewer's
+// locale (d/m or m/d); the rest keeps the panel's fixed en-GB style.
+export function burnInstant(ms: number, windowSeconds: number | null, timeZone?: string, locale?: string): string {
   const day = HOURS_PER_DAY * MINUTES_PER_HOUR * SECONDS_PER_MINUTE;
   const seconds = windowSeconds ?? 0;
-  const opts: Intl.DateTimeFormatOptions = { timeZone, hour: '2-digit', minute: '2-digit', hour12: false };
-  if (seconds > DAYS_PER_WEEK * day) Object.assign(opts, { weekday: 'short', day: 'numeric', month: 'numeric' });
-  else if (seconds > day) opts.weekday = 'short';
-  return formatInstantParts(new Date(ms), opts);
+  const at = new Date(ms);
+  const time = formatInstantParts(at, { timeZone, hour: '2-digit', minute: '2-digit', hour12: false });
+  if (seconds <= day) return time;
+  const weekday = formatInstantParts(at, { timeZone, weekday: 'short' });
+  if (seconds <= DAYS_PER_WEEK * day) return `${weekday}${NARROW_NBSP}${time}`;
+  const date = new Intl.DateTimeFormat(locale, { timeZone, day: 'numeric', month: 'numeric' }).format(at);
+  return `${weekday}${NARROW_NBSP}${date}${NARROW_NBSP}${time}`;
 }
 
 export function rolloverCell(iso: string | null | undefined, nowMs: number, timeZone?: string): string {
