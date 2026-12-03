@@ -292,7 +292,7 @@ body {
 .plan-tip-table td.plan-burn .plan-burn-svg { cursor: crosshair; }
 .plan-tip-table td.plan-burn .plan-burn-cursor {
   stroke: rgb(0 0 0 / 0.6);
-  stroke-width: 1px;
+  stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
@@ -311,3 +311,8 @@ body {
   pointer-events: none;
 }
 .plan-burn-label.plan-burn-label-left { transform: translateX(calc(-100% - 4px)); }
+.plan-tip-table td.plan-burn .plan-burn-cursor.plan-burn-ok { stroke: var(--green); }
+.plan-tip-table td.plan-burn .plan-burn-cursor.plan-ahead { stroke: var(--amber); }
+.plan-tip-table td.plan-burn .plan-burn-cursor.plan-hot { stroke: var(--red); }
+.plan-tip-table td.plan-burn .plan-burn-cursor.plan-under { stroke: var(--plan-under); }
+.plan-tip-table td.plan-burn .plan-burn-cursor.plan-locked { stroke: var(--plan-locked); }

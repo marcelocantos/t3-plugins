@@ -200,7 +200,7 @@ export function burnStops(w: PlanWindow, pixelWidth = BURN_WIDTH): BurnStop[] {
   return stops;
 }
 
-export type BurnHover = { at: number; usedPercent: number; x: number };
+export type BurnHover = { at: number; usedPercent: number; x: number; paceClass: string | null };
 
 // The reading in force at `fraction` of the period: the newest sample at or before that
 // moment, clamped to the span the samples cover (no reading exists outside it).
@@ -209,7 +209,11 @@ export function burnHoverAt(w: PlanWindow, fraction: number): BurnHover | null {
   const span = period ? period.end - period.start : 0;
   if (!period || !(span > 0)) return null;
   const samples = historyPoints(w)
-    .map((p) => ({ at: clamp(Date.parse(p.at), period.start, period.end), remaining: p.remaining_percent }))
+    .map((p) => ({
+      at: clamp(Date.parse(p.at), period.start, period.end),
+      remaining: p.remaining_percent,
+      band: p.band,
+    }))
     .sort((a, b) => a.at - b.at);
   if (!samples.length) return null;
   const at = clamp(period.start + clamp(fraction, 0, 1) * span, samples[0].at, samples[samples.length - 1].at);
@@ -218,5 +222,11 @@ export function burnHoverAt(w: PlanWindow, fraction: number): BurnHover | null {
     if (s.at > at) break;
     reading = s;
   }
-  return { at, usedPercent: 100 - reading.remaining, x: (BURN_WIDTH * (at - period.start)) / span };
+  const pace = paceClassForBand(reading.band);
+  return {
+    at,
+    usedPercent: 100 - reading.remaining,
+    x: (BURN_WIDTH * (at - period.start)) / span,
+    paceClass: pace === null ? null : pace || BURN_MARK_OK_CLASS,
+  };
 }

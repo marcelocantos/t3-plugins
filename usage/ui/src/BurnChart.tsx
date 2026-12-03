@@ -76,7 +76,15 @@ export function BurnChart(props: { window: PlanWindow }) {
         {pace ? <path className="plan-burn-pace" d={pace} /> : null}
         {spec ? <path className="plan-burn-line" d={spec.line} style={paint ? { stroke: paint } : undefined} /> : null}
         {mark ? <path className={('plan-burn-now ' + (markClass ?? '')).trim()} d={mark} /> : null}
-        {hover ? <line className="plan-burn-cursor" x1={hover.x} x2={hover.x} y1={0} y2={BURN_HEIGHT} /> : null}
+        {hover ? (
+          <line
+            className={('plan-burn-cursor ' + (hover.paceClass ?? '')).trim()}
+            x1={hover.x}
+            x2={hover.x}
+            y1={0}
+            y2={BURN_HEIGHT}
+          />
+        ) : null}
       </svg>
       {hover ? (
         <span
