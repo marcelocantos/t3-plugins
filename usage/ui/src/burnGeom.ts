@@ -134,40 +134,23 @@ export function currentMarkClass(w: PlanWindow): string | null {
   return c || BURN_MARK_OK_CLASS;
 }
 
+// The dashed pace line is the meter's served pace_line, drawn as given. The panel never
+// computes pace; with no served line there is no dashed line.
 export function paceLine(w: PlanWindow): string | null {
   const period = periodBounds(w);
-  if (!period) return null;
-  const p = w.burn_profile;
-  if (
-    !p ||
-    p.fallback ||
-    p.windows < 3 ||
-    !Array.isArray(p.weekday_shares) ||
-    p.weekday_shares.length !== 7 ||
-    p.weekday_shares.some((n) => typeof n !== 'number' || !Number.isFinite(n) || n < 0)
-  ) {
-    return `M0,${BURN_HEIGHT} L${BURN_WIDTH},0`;
-  }
+  const raw = w.pace_line;
+  if (!period || !Array.isArray(raw)) return null;
   const span = period.end - period.start;
-  let denom = 0;
-  let cursor = period.start;
-  while (cursor < period.end) {
-    const next = Math.min(period.end, Math.floor(cursor / 86400000) * 86400000 + 86400000);
-    denom += (p.weekday_shares[new Date(cursor).getUTCDay()] * (next - cursor)) / 86400000;
-    cursor = next;
+  if (!(span > 0)) return null;
+  const path: string[] = [];
+  for (const p of raw) {
+    const at = p && typeof p.at === 'string' ? Date.parse(p.at) : NaN;
+    if (!Number.isFinite(at) || typeof p.used_percent !== 'number' || !Number.isFinite(p.used_percent)) continue;
+    const x = clamp((BURN_WIDTH * (at - period.start)) / span, 0, BURN_WIDTH);
+    const y = BURN_HEIGHT - (BURN_HEIGHT * clamp(p.used_percent, 0, 100)) / 100;
+    path.push(`${path.length ? 'L' : 'M'}${round(x)},${round(y)}`);
   }
-  if (!(denom > 0)) return `M0,${BURN_HEIGHT} L${BURN_WIDTH},0`;
-  let used = 0;
-  const path = [`M0,${BURN_HEIGHT}`];
-  cursor = period.start;
-  while (cursor < period.end) {
-    const next = Math.min(period.end, Math.floor(cursor / 86400000) * 86400000 + 86400000);
-    used += (p.weekday_shares[new Date(cursor).getUTCDay()] * (next - cursor)) / 86400000;
-    path.push(`L${round(((next - period.start) / span) * BURN_WIDTH)},${round(BURN_HEIGHT * (1 - used / denom))}`);
-    cursor = next;
-  }
-  path[path.length - 1] = `L${BURN_WIDTH},0`;
-  return path.join(' ');
+  return path.length >= 2 ? path.join(' ') : null;
 }
 
 export function burnStops(w: PlanWindow, pixelWidth = BURN_WIDTH): BurnStop[] {

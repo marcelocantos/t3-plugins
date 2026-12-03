@@ -32,14 +32,19 @@ func availableReading(provider string, at, reset time.Time, used float64) Stored
 	}
 }
 
+func fixedClock(at time.Time) func() time.Time {
+	return func() time.Time { return at }
+}
+
 func TestServedSnapshotRestartEquivalence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.sqlite")
-	live, err := OpenStore(path)
+	t0 := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	clock := fixedClock(t0.Add(6 * time.Hour))
+	live, err := OpenStoreWithClock(path, clock)
 	if err != nil {
 		t.Fatalf("open live: %v", err)
 	}
 
-	t0 := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	resetEarly := t0.Add(2 * time.Hour)
 	resetNext := t0.Add(9 * 24 * time.Hour)
 	readings := []StoredReading{
@@ -71,7 +76,7 @@ func TestServedSnapshotRestartEquivalence(t *testing.T) {
 		t.Fatalf("close live: %v", err)
 	}
 
-	fresh, err := OpenStore(path)
+	fresh, err := OpenStoreWithClock(path, clock)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -121,14 +126,16 @@ func TestServeSnapshotDoesNotUseDatabase(t *testing.T) {
 	}
 }
 
-func TestServedSnapshotIgnoresClock(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "usage.sqlite"))
+// The served stale fields are deadlines clients compare with their own clock;
+// pace, bands and pressure are computed at the snapshot's computed_at.
+func TestServedSnapshotStaleFieldsAreDeadlines(t *testing.T) {
+	success := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	store, err := OpenStoreWithClock(filepath.Join(t.TempDir(), "usage.sqlite"), fixedClock(success))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 
-	success := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	// Earlier than success+defaultStaleAfter, so stale_at is the reset deadline.
 	reset := success.Add(5 * time.Minute)
 	if _, err := store.RecordReading(availableReading("claude", success, reset, 40)); err != nil {
@@ -150,42 +157,60 @@ func TestServedSnapshotIgnoresClock(t *testing.T) {
 		}
 		return buf.Bytes()
 	}
-	early := encode(success)
-	late := encode(success.Add(defaultStaleAfter + 365*24*time.Hour))
-	if !bytes.Equal(early, late) {
-		t.Fatalf("clock changed the snapshot\nearly %s\nlate  %s", early, late)
-	}
 	served := store.ServedSnapshot()
-	if !bytes.Equal(served, early) {
-		t.Fatalf("served bytes differ from Snapshot\nserved %s\nsnap   %s", served, early)
+	if early := encode(success); !bytes.Equal(served, early) {
+		t.Fatalf("served bytes differ from Snapshot at the store clock\nserved %s\nsnap   %s", served, early)
 	}
 
+	type backend struct {
+		Provider string `json:"provider"`
+		Stale    bool   `json:"stale"`
+		StaleAt  string `json:"stale_at"`
+		Windows  []struct {
+			PacePercent *float64 `json:"pace_percent"`
+		} `json:"windows"`
+	}
+	decode := func(b []byte) []backend {
+		var snap struct {
+			ComputedAt string    `json:"computed_at"`
+			Backends   []backend `json:"backends"`
+		}
+		if err := json.Unmarshal(b, &snap); err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Backends) != 2 || snap.ComputedAt == "" {
+			t.Fatalf("snapshot %s", b)
+		}
+		return snap.Backends
+	}
 	var raw map[string]any
 	if err := json.Unmarshal(served, &raw); err != nil {
 		t.Fatal(err)
 	}
-	backends, _ := raw["backends"].([]any)
-	if len(backends) != 2 {
-		t.Fatalf("backends=%d, want 2", len(backends))
-	}
-	for _, item := range backends {
-		be := item.(map[string]any)
-		if _, ok := be["age_seconds"]; ok {
-			t.Fatalf("%v still has age_seconds", be["provider"])
-		}
-		if be["stale"] != false {
-			t.Fatalf("%v stale=%v, want false while status is available", be["provider"], be["stale"])
+	for _, item := range raw["backends"].([]any) {
+		if _, ok := item.(map[string]any)["age_seconds"]; ok {
+			t.Fatal("age_seconds is served")
 		}
 	}
-	claude := backends[0].(map[string]any)
-	codex := backends[1].(map[string]any)
-	if claude["provider"] != "claude" || codex["provider"] != "codex" {
-		t.Fatalf("order = %v, %v", claude["provider"], codex["provider"])
+	early := decode(encode(success))
+	late := decode(encode(success.Add(3 * 24 * time.Hour)))
+	for i := range early {
+		if early[i].Stale || late[i].Stale || early[i].StaleAt != late[i].StaleAt {
+			t.Fatalf("stale fields moved with the clock: %+v vs %+v", early[i], late[i])
+		}
 	}
-	if claude["stale_at"] != "2026-08-01T00:05:00Z" {
-		t.Fatalf("claude stale_at=%v, want the reset deadline", claude["stale_at"])
+	if early[0].Provider != "claude" || early[1].Provider != "codex" {
+		t.Fatalf("order = %v, %v", early[0].Provider, early[1].Provider)
 	}
-	if codex["stale_at"] != "2026-08-01T00:15:00Z" {
-		t.Fatalf("codex stale_at=%v, want success plus %s", codex["stale_at"], defaultStaleAfter)
+	if early[0].StaleAt != "2026-08-01T00:05:00Z" {
+		t.Fatalf("claude stale_at=%v, want the reset deadline", early[0].StaleAt)
+	}
+	if early[1].StaleAt != "2026-08-01T00:15:00Z" {
+		t.Fatalf("codex stale_at=%v, want success plus %s", early[1].StaleAt, defaultStaleAfter)
+	}
+	// Codex's week starts at success; three days later its pace has moved.
+	e, l := early[1].Windows[0].PacePercent, late[1].Windows[0].PacePercent
+	if e == nil || l == nil || *l <= *e {
+		t.Fatalf("codex pace did not follow the clock: early %v late %v", e, l)
 	}
 }

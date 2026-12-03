@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { CompanyMark } from './companyMark';
 import { formatWindow, providerIsStale, readingWindow } from './pace';
 import { gaugeFillPercent, usedPercentOf, type PlanBackend, type PlanSnapshot, type PlanWindow } from './types';
+import { UsageCharts } from './UsageCharts';
 import { providerNames, UsageDetails } from './UsageDetails';
 import './usage.css';
 
@@ -26,12 +27,12 @@ const windowNames: Record<string, string> = {
   api: 'API',
 };
 
-function UsageWindow({ window: win, stale, now }: { window: PlanWindow; stale: boolean; now: number }) {
+function UsageWindow({ window: win, stale }: { window: PlanWindow; stale: boolean }) {
   const used = usedPercentOf(win);
   const readable = used !== null && win.status !== 'unavailable';
-  const paint = formatWindow(readingWindow(win, stale), now);
+  const paint = formatWindow(readingWindow(win, stale));
   const label = win.model || windowNames[win.name || ''] || win.name || 'Usage';
-  const elapsed = paint.remainingTimePercent === null ? null : 100 - paint.remainingTimePercent;
+  const pace = paint.pacePercent;
   return (
     <div className={`plan-win ${readable ? paint.className : 'plan-nodata'} ${readable && !paint.pace ? 'plan-no-band' : ''}`}>
       <div className="plan-track" title={readable && !paint.pace ? 'No usage band supplied' : undefined}>
@@ -45,12 +46,8 @@ function UsageWindow({ window: win, stale, now }: { window: PlanWindow; stale: b
         >
           {readable && <span className="plan-bar-fill" style={{ width: `${gaugeFillPercent(win)}%` }} />}
         </div>
-        {elapsed !== null && (
-          <span
-            className="plan-tri"
-            style={{ left: `${Math.max(0, Math.min(100, elapsed))}%` }}
-            title="Elapsed allowance period"
-          />
+        {pace !== null && (
+          <span className="plan-tri" style={{ left: `${pace}%` }} title="On pace: the meter's expected usage by now" />
         )}
       </div>
       <span className="usage-window-label" title={label}>{label}</span>
@@ -70,7 +67,7 @@ function Provider({ backend, disconnected, now }: { backend: PlanBackend; discon
       </span>
       <div className="usage-windows">
         {windows.map((win, i) => (
-          <UsageWindow key={`${win.name}-${win.model}-${i}`} window={win} stale={stale} now={now} />
+          <UsageWindow key={`${win.name}-${win.model}-${i}`} window={win} stale={stale} />
         ))}
         {!windows.length && (
           <div className="plan-win plan-nodata">
@@ -98,7 +95,9 @@ function App() {
   const supportsHover = useRef(false);
   const suppressHover = useRef(false);
   const sizeObserver = useRef<ResizeObserver | null>(null);
-  const details = new URLSearchParams(location.search).has('details');
+  const params = new URLSearchParams(location.search);
+  const details = params.has('details');
+  const charts = params.has('charts');
 
   useEffect(() => {
     function receive(event: MessageEvent) {
@@ -209,7 +208,7 @@ function App() {
   };
 
   const openDetails = (element: HTMLElement, hover = false) => {
-    if (details || popupOpen.current || !snapshot) return;
+    if (details || charts || popupOpen.current || !snapshot) return;
     if (!bridge.current) {
       setInlineDetails(true);
       return;
@@ -236,6 +235,15 @@ function App() {
       content: { kind: 'web', path: '?details=1' },
     });
   };
+
+  if (charts) {
+    return (
+      <main className="usage-charts-page">
+        <UsageCharts backends={backends} disconnected={!!error} now={now} />
+        {error && <p className="usage-error" role="status">{error}</p>}
+      </main>
+    );
+  }
 
   if (details) {
     return (

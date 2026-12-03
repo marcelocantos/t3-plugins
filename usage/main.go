@@ -4,7 +4,7 @@
 // Command t3-usage is a standalone daemon and T3 Code usage sidebar plugin.
 // It continuously ingests provider usage readings from ~/.t3/caches/*.json into
 // its own SQLite history database and serves a snapshot encoded when that data
-// changes, both to the T3 Code panel and at GET /api/plan-usage (for the
+// changes and once a minute as pace moves with the clock, both to the T3 Code panel and at GET /api/plan-usage (for the
 // Android widget).
 package main
 
@@ -53,6 +53,7 @@ func run() error {
 	dbPath := flag.String("db", defaultDBPath(), "SQLite database path")
 	cachesDir := flag.String("caches-dir", defaultCachesDir(), "T3 Code provider caches directory")
 	pollInterval := flag.Duration("poll-interval", 15*time.Second, "how often to check T3 provider cache files")
+	paceInterval := flag.Duration("pace-interval", time.Minute, "how often to recompute served pace and bands from the clock")
 	publicHosts := flag.String("public-host", "jevons.canticode.com", "comma-separated extra Host headers accepted on /api/plan-usage and /health (for ngrok tunnel)")
 	advertise := flag.Bool("advertise", true, "advertise to local T3 Code environments")
 	importJevons := flag.String("import-jevons-db", "", "optional path to Jevons control-replica.db to import historical usage before serving")
@@ -74,11 +75,14 @@ func run() error {
 			"default_listen":  "127.0.0.1:13707",
 			"default_db":      defaultDBPath(),
 			"default_caches":  defaultCachesDir(),
-			"flags":           []string{"--listen", "--db", "--caches-dir", "--poll-interval", "--public-host", "--advertise", "--import-jevons-db", "--import-only", "--version", "--help"},
+			"flags":           []string{"--listen", "--db", "--caches-dir", "--poll-interval", "--pace-interval", "--public-host", "--advertise", "--import-jevons-db", "--import-only", "--version", "--help"},
 		})
 	}
 	if flag.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
+	}
+	if *paceInterval <= 0 {
+		return fmt.Errorf("--pace-interval must be positive")
 	}
 
 	store, err := OpenStore(*dbPath)
@@ -148,6 +152,9 @@ func run() error {
 	// Perform one synchronous scan before serving so first request is warm.
 	poller.PollOnce(time.Now().UTC())
 	go poller.Run(ctx)
+	// Pace moves with the clock: re-encode the served snapshot (and record
+	// band-change samples) between readings, not only when a reading arrives.
+	go store.RunClock(ctx, *paceInterval)
 
 	srv := &http.Server{
 		Handler:           handler,

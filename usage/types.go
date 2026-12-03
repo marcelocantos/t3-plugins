@@ -40,6 +40,10 @@ type StoredReading struct {
 	Windows     []StoredWindow `json:"windows,omitempty"`
 	ObservedAt  time.Time      `json:"fetched_at"`
 	AttemptedAt time.Time      `json:"-"`
+	// BandChange marks a history sample the meter wrote because a window's
+	// band moved with the clock, not because a new reading arrived. Its usage
+	// figures repeat the last reading, so burn-profile learning skips it.
+	BandChange bool `json:"band_change,omitempty"`
 }
 
 // BurnProfile describes the fraction of a window's spend on each UTC weekday
@@ -57,6 +61,12 @@ type PlanHistoryPoint struct {
 	Band             PlanBand `json:"band,omitempty"`
 }
 
+// PacePoint is one point on a window's served expected-used curve.
+type PacePoint struct {
+	At          string  `json:"at"`
+	UsedPercent float64 `json:"used_percent"`
+}
+
 // PlanWindow is one allowance window in the served /api/plan-usage snapshot.
 type PlanWindow struct {
 	Name               string             `json:"name"`
@@ -69,6 +79,15 @@ type PlanWindow struct {
 	Pressure           *float64           `json:"pressure"`
 	History            []PlanHistoryPoint `json:"history"`
 	BurnProfile        *BurnProfile       `json:"burn_profile,omitempty"`
+	// PacePercent is the expected used percent at the snapshot's computed_at:
+	// the burn-profile curve, or elapsed time when the profile is not usable.
+	PacePercent *float64 `json:"pace_percent"`
+	// GapPercent is PacePercent minus the used percent; positive is behind pace.
+	GapPercent *float64 `json:"gap_percent"`
+	// PaceBasis is "profile" or "elapsed": which curve PacePercent follows.
+	PaceBasis string `json:"pace_basis,omitempty"`
+	// PaceLine is the expected-used curve for the whole period.
+	PaceLine []PacePoint `json:"pace_line,omitempty"`
 }
 
 // PlanBackend is one provider entry in the served /api/plan-usage snapshot.
@@ -91,7 +110,10 @@ type PlanBackend struct {
 // PlanSnapshot is the wire payload returned by GET /api/plan-usage and
 // GET /plugins/t3/app/api/snapshot.
 type PlanSnapshot struct {
-	At       string        `json:"at"`
-	Pending  bool          `json:"pending"`
-	Backends []PlanBackend `json:"backends"`
+	At string `json:"at"`
+	// ComputedAt is the clock instant the served bands, pressure and pace were
+	// computed at. The meter re-encodes the snapshot every minute.
+	ComputedAt string        `json:"computed_at"`
+	Pending    bool          `json:"pending"`
+	Backends   []PlanBackend `json:"backends"`
 }

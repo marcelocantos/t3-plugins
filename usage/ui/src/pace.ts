@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { usedPercentOf, type PlanHistoryPoint, type PlanWindow } from './types';
-import { remainingTimePercent } from './windowGeom';
 
 export const PACE_OK = 'ok';
 export const PACE_AHEAD = 'ahead';
@@ -82,7 +81,14 @@ export function paceOfWindow(w: PlanWindow): string {
   return SERVED_BAND[served] ?? '';
 }
 
-export function formatWindow(w: PlanWindow, nowMs: number) {
+// servedPacePercent is the meter's expected used percent for the window (where the
+// bar's chevron sits), or null when the meter served none.
+export function servedPacePercent(w: PlanWindow): number | null {
+  const p = w.pace_percent;
+  return typeof p === 'number' && Number.isFinite(p) ? Math.min(100, Math.max(0, p)) : null;
+}
+
+export function formatWindow(w: PlanWindow) {
   const remaining = typeof w.remaining_percent === 'number' ? w.remaining_percent : null;
   const used = usedPercentOf(w);
   const pace = paceOfWindow(w);
@@ -99,7 +105,7 @@ export function formatWindow(w: PlanWindow, nowMs: number) {
     paceClass,
     remainingPercent: remaining,
     usedPercent: used,
-    remainingTimePercent: remainingTimePercent(w, nowMs),
+    pacePercent: servedPacePercent(w),
     className: parts.join(' '),
   };
 }

@@ -4,22 +4,67 @@ Standalone usage daemon and T3 Code sidebar plugin.
 
 It continuously polls T3 Code's provider caches (`~/.t3/caches/*.json`) for Claude, Codex, Grok,
 Cursor, and Antigravity, records every new reading into a local SQLite history database
-(`~/.local/state/t3-usage/usage.sqlite`), and serves a snapshot that was encoded when that data
-changed:
+(`~/.local/state/t3-usage/usage.sqlite`), and serves a pre-encoded snapshot, re-encoded when that
+data changes and once a minute as pace moves with the clock:
 
 - **T3 Code panel plugin** (`/plugins/t3` + `/plugins/t3/app/`), superseding T3's built-in Usage
-  limits section (`"supersedes": ["usage"]`) with compact bars, elapsed-time chevrons, and hover
-  burn-chart popovers.
+  limits section (`"supersedes": ["usage"]`) with compact bars, on-pace chevrons, and hover
+  burn-chart popovers. `?details` is the burn-chart table on its own; `?charts` is the full-width
+  chart view (below).
 - **Usage snapshot API** (`GET /api/plan-usage`), compatible with the Android usage widget over
   `jevons.canticode.com`.
+
+## Pace: one definition, computed here
+
+The meter is the single source of truth for pace. "On pace" is the window's learned weekday burn
+profile: the expected used percent at time t is the integral of the window's `weekday_shares`
+over [period start, t] divided by the integral over the whole period, times 100, with UTC day
+boundaries. The profile is used only when it is usable (not `fallback`, at least 3 learned
+windows, 7 finite non-negative shares, positive integral over the period); otherwise expected
+used is straight-line elapsed time. Session windows learn no profile, so they are straight-line,
+and they never show `under` or `locked`.
+
+`pressure` is `Pressure(used, expected)` (shrink prior k = 100) and `band` maps it: `hot` ≥ 1.0,
+`ahead` ≥ 0.49, `under` ≤ −0.60, `locked` ≤ −1.50, else `ok`; an empty window is `exhausted`.
+With no usable profile this is exactly the old straight-line band.
+
+All of it lives in `pace.go`. `pace_source_test.go` fails if pace maths (logarithms, reads of the
+weekday shares, weekday arithmetic, or pace/pressure/elapsed functions) appears in any other Go
+file, and `ui/scripts/check-single-pace.ts` (run by `make test`) fails if the UI integrates the
+profile or derives pace from elapsed time. Consumers (this panel, pressgang, the Android widget)
+read served values and never recompute pace.
+
+Each served window carries, in addition to the existing fields:
+
+| Field | Meaning |
+|---|---|
+| `pace_percent` | Expected used percent at the snapshot's `computed_at` (null without a reset or known length). |
+| `gap_percent` | `pace_percent` − `used_percent`; positive means behind pace. |
+| `pace_basis` | `profile` or `elapsed`: which curve `pace_percent` follows. |
+| `pace_line` | The expected-used curve for the whole period, `[{"at": RFC3339, "used_percent": x}]` at the period start, every UTC day boundary inside it, and the period end. The panel's dashed line draws it as given. |
+
+`band` and `pressure` are computed at `computed_at` too (a top-level field), using the same
+expected value. After a window's reset passes, it keeps the band of its last reading until a
+reading opens the new period. The fields are additive; existing clients ignore them.
 
 ## Snapshot
 
 `GET /api/plan-usage` and the panel's `api/snapshot` write one JSON buffer. A request does not
 read SQLite, build a snapshot, or encode JSON. The buffer is the same for every client. It is
-replaced, atomically, only when an ingested reading changes provider state or history, and once
-at startup when the daemon loads the database back into memory. Advancing the clock does not
-change the bytes.
+replaced, atomically, when an ingested reading changes provider state or history, once at
+startup when the daemon loads the database back into memory, and on the pace clock: every
+`--pace-interval` (default one minute) the meter recomputes band, pressure, `pace_percent` and
+`gap_percent` at the current time and re-encodes the buffer, because pace moves with the clock
+even when no reading arrives. `computed_at` says when.
+
+Band-change samples: history samples otherwise arrive about hourly, so a band that flips for 40
+minutes would never reach the chart. At every ingest and every pace-clock tick, the meter
+compares each window's band now with the band of that window in the provider's latest stored
+sample. When they differ it records one extra `usage_history` sample: the provider's current
+reading, with bands and pressure computed now and `"band_change": true`. That sample then is the
+latest, so one band change yields one sample, not a stream. Band-change samples repeat the last
+reading's usage, so burn-profile learning skips them, and history downsampling always keeps a
+sample whose band differs from the one before it.
 
 SQLite is the audit trail and the restart store. A restart reproduces the same snapshot from
 the rows `RecordReading` already wrote.
@@ -29,10 +74,20 @@ the earlier of the last success plus 15 minutes and the earliest window `resets_
 compare that deadline with their own clock. `age_seconds` is not served; clients derive age
 from `success_at` / `fetched_at`.
 
-Burn profiles are learned from the in-memory history samples (and legacy rows), not by mining
-SQLite on a timer. A finished period is one whose reset is at or before the newest stored
+Burn profiles are learned from the in-memory history samples (and legacy rows, but not
+band-change samples), not by mining SQLite on a timer. A finished period is one whose reset is at or before the newest stored
 sample. A period that the wall clock has passed, but that no stored sample has reached, stays
 out of the profile until a reading arrives.
+
+## Chart view
+
+`/plugins/t3/app/?charts` (on the meter's loopback address, e.g.
+`http://127.0.0.1:13707/plugins/t3/app/?charts`) shows one large burn chart per window, stacked and
+filling the browser width. Each heading gives the provider, window, used percent in its band
+colour, the band, served pace and gap, and the reset time. The solid line is the sampled usage,
+coloured by each sample's served band; the dashed line is the served `pace_line`. Hover shows the
+time and usage of the reading in force. `?details` is the compact table and the bare path is the
+sidebar strip.
 
 ## Build and test
 

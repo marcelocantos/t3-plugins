@@ -39,9 +39,9 @@ type t3CacheFile struct {
 }
 
 type t3UsageLimits struct {
-	CheckedAt   string            `json:"checkedAt"`
-	Unavailable *t3Unavailable    `json:"unavailable"`
-	Windows     []t3UsageWindow   `json:"windows"`
+	CheckedAt   string          `json:"checkedAt"`
+	Unavailable *t3Unavailable  `json:"unavailable"`
+	Windows     []t3UsageWindow `json:"windows"`
 }
 
 type t3Unavailable struct {
@@ -59,8 +59,9 @@ type t3UsageWindow struct {
 }
 
 // ParseT3Cache decodes one ~/.t3/caches/<provider>.json payload into a
-// normalized StoredReading with Spend Pressure Map bands classified at the
-// reading's own checkedAt timestamp.
+// normalized StoredReading. Bands are not set here: the Store classifies each
+// window at the reading's own checkedAt with the window's learned burn profile
+// when it records the reading.
 func ParseT3Cache(provider string, raw []byte, fallbackNow time.Time) (StoredReading, error) {
 	var doc t3CacheFile
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -106,7 +107,7 @@ func ParseT3Cache(provider string, raw []byte, fallbackNow time.Time) (StoredRea
 		return reading, nil
 	}
 
-	windows := mapT3Windows(provider, doc.UsageLimits.Windows, observedAt)
+	windows := mapT3Windows(provider, doc.UsageLimits.Windows)
 	if len(windows) == 0 {
 		reading.Reason = "no usage windows published"
 		return reading, nil
@@ -117,8 +118,7 @@ func ParseT3Cache(provider string, raw []byte, fallbackNow time.Time) (StoredRea
 	return reading, nil
 }
 
-func mapT3Windows(provider string, in []t3UsageWindow, at time.Time) []StoredWindow {
-	th := DefaultPlanThresholds()
+func mapT3Windows(provider string, in []t3UsageWindow) []StoredWindow {
 	var out []StoredWindow
 	switch provider {
 	case "claude":
@@ -127,7 +127,7 @@ func mapT3Windows(provider string, in []t3UsageWindow, at time.Time) []StoredWin
 				continue
 			}
 			name, model := mapClaudeWindow(w)
-			if sw, ok := buildStoredWindow(name, model, w, at, th); ok {
+			if sw, ok := buildStoredWindow(name, model, w); ok {
 				out = append(out, sw)
 			}
 		}
@@ -144,12 +144,12 @@ func mapT3Windows(provider string, in []t3UsageWindow, at time.Time) []StoredWin
 			}
 		}
 		if totalWin != nil {
-			if sw, ok := buildStoredWindow("monthly", "", *totalWin, at, th); ok {
+			if sw, ok := buildStoredWindow("monthly", "", *totalWin); ok {
 				out = append(out, sw)
 			}
 		}
 		if apiWin != nil {
-			if sw, ok := buildStoredWindow("api", "API", *apiWin, at, th); ok {
+			if sw, ok := buildStoredWindow("api", "API", *apiWin); ok {
 				out = append(out, sw)
 			}
 		}
@@ -163,7 +163,7 @@ func mapT3Windows(provider string, in []t3UsageWindow, at time.Time) []StoredWin
 		var items []ranked
 		for i, w := range in {
 			name, model, rank := mapAntigravityWindow(w, i)
-			if sw, ok := buildStoredWindow(name, model, w, at, th); ok {
+			if sw, ok := buildStoredWindow(name, model, w); ok {
 				items = append(items, ranked{rank: rank, win: sw})
 			}
 		}
@@ -187,7 +187,7 @@ func mapT3Windows(provider string, in []t3UsageWindow, at time.Time) []StoredWin
 				continue
 			}
 			name := normalizeKind(w.Kind, w.WindowDurationMins)
-			if sw, ok := buildStoredWindow(name, "", w, at, th); ok {
+			if sw, ok := buildStoredWindow(name, "", w); ok {
 				out = append(out, sw)
 			}
 		}
@@ -281,7 +281,7 @@ func normalizeKind(kind string, durationMins *float64) string {
 	return "other"
 }
 
-func buildStoredWindow(name, model string, w t3UsageWindow, at time.Time, th PlanThresholds) (StoredWindow, bool) {
+func buildStoredWindow(name, model string, w t3UsageWindow) (StoredWindow, bool) {
 	if w.UsedPercent == nil || math.IsNaN(*w.UsedPercent) || math.IsInf(*w.UsedPercent, 0) {
 		return StoredWindow{}, false
 	}
@@ -301,9 +301,6 @@ func buildStoredWindow(name, model string, w t3UsageWindow, at time.Time, th Pla
 	if w.WindowDurationMins != nil && *w.WindowDurationMins > 0 && !math.IsNaN(*w.WindowDurationMins) {
 		sw.LimitWindow = int64(time.Duration(*w.WindowDurationMins*60) * time.Second)
 	}
-	band, pressure := ClassifyWindow(sw, at, th)
-	sw.Band = band
-	sw.Pressure = pressure
 	return sw, true
 }
 

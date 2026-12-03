@@ -5,9 +5,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -54,6 +56,10 @@ type Store struct {
 	legacy   []burnSample
 	profiles map[string]BurnProfile
 
+	// now is the clock served pace, bands and band-change samples are computed
+	// at. OpenStore uses time.Now; tests pin it.
+	now func() time.Time
+
 	// served is the pre-encoded snapshot. Readers load the pointer and write
 	// the bytes; a publisher stores a new slice and never mutates the old one.
 	served atomic.Pointer[[]byte]
@@ -61,6 +67,15 @@ type Store struct {
 
 // OpenStore opens (or creates) the SQLite database at path.
 func OpenStore(path string) (*Store, error) {
+	return OpenStoreWithClock(path, time.Now)
+}
+
+// OpenStoreWithClock is OpenStore with the clock that served pace, bands and
+// band-change samples are computed at.
+func OpenStoreWithClock(path string, now func() time.Time) (*Store, error) {
+	if now == nil {
+		now = time.Now
+	}
 	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, fmt.Errorf("create db dir: %w", err)
@@ -79,14 +94,14 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, now: now}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.reloadMemory(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	if err := s.publishLocked(); err != nil {
+	if err := s.publishLocked(s.now().UTC()); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -175,6 +190,16 @@ func (s *Store) recordReading(r StoredReading) (bool, error) {
 	defer func() { _ = tx.Rollback() }()
 
 	if r.Status == "available" && len(r.Windows) > 0 {
+		// The meter is the single source of bands: every stored window is
+		// classified here, at the reading's own observation time, against the
+		// window's learned burn profile. A band supplied by the caller is replaced.
+		r = cloneReading(r)
+		th := DefaultPlanThresholds()
+		for i, w := range r.Windows {
+			pace := ClassifyWindow(w, observed, th, s.profileFor(r.Provider, w))
+			r.Windows[i].Band = pace.Band
+			r.Windows[i].Pressure = pace.Pressure
+		}
 		payload, err := json.Marshal(r)
 		if err != nil {
 			return false, err
@@ -343,7 +368,7 @@ func (s *Store) ImportJevonsDB(srcPath string) (canonicalCount, legacyCount int,
 	if err := s.reloadMemory(); err != nil {
 		return 0, 0, err
 	}
-	if err := s.publishLocked(); err != nil {
+	if err := s.publishLocked(s.now().UTC()); err != nil {
 		return 0, 0, err
 	}
 	return canonicalCount, legacyCount, nil
@@ -357,14 +382,41 @@ var providerOrder = map[string]int{
 	"antigravity": 4,
 }
 
-// Snapshot builds the served payload from memory. now is ignored: the payload
-// does not depend on the clock. Callers pass a time so existing tests keep
-// their call shape.
+// Snapshot builds the served payload from memory, with bands, pressure and
+// pace computed at now.
 func (s *Store) Snapshot(now time.Time) (PlanSnapshot, error) {
-	_ = now
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.snapshotLocked(), nil
+	return s.snapshotLocked(now.UTC()), nil
+}
+
+// Tick is the pace clock: it records a band-change sample for every window
+// whose band at now differs from its latest stored sample, then re-encodes the
+// served snapshot so band, pressure and pace follow the clock between readings.
+func (s *Store) Tick(now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now = now.UTC()
+	if _, err := s.recordBandChangesLocked(now); err != nil {
+		return err
+	}
+	return s.publishLocked(now)
+}
+
+// RunClock calls Tick every interval until ctx is cancelled.
+func (s *Store) RunClock(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := s.Tick(s.now()); err != nil {
+				slog.Warn("pace clock tick failed", "err", err)
+			}
+		}
+	}
 }
 
 // ServedSnapshot is the pre-encoded JSON a request writes, including the
@@ -377,9 +429,9 @@ func (s *Store) ServedSnapshot() []byte {
 	return *p
 }
 
-func (s *Store) publishLocked() error {
+func (s *Store) publishLocked(now time.Time) error {
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(s.snapshotLocked()); err != nil {
+	if err := json.NewEncoder(&buf).Encode(s.snapshotLocked(now)); err != nil {
 		return err
 	}
 	body := bytes.Clone(buf.Bytes())
@@ -387,14 +439,17 @@ func (s *Store) publishLocked() error {
 	return nil
 }
 
-func (s *Store) snapshotLocked() PlanSnapshot {
+func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
+	computedAt := now.UTC().Format(time.RFC3339Nano)
 	if len(s.states) == 0 {
 		return PlanSnapshot{
-			At:       "0001-01-01T00:00:00Z",
-			Pending:  true,
-			Backends: []PlanBackend{},
+			At:         "0001-01-01T00:00:00Z",
+			ComputedAt: computedAt,
+			Pending:    true,
+			Backends:   []PlanBackend{},
 		}
 	}
+	th := DefaultPlanThresholds()
 	states := make([]*providerMem, 0, len(s.states))
 	for _, st := range s.states {
 		states = append(states, st)
@@ -447,15 +502,24 @@ func (s *Store) snapshotLocked() PlanSnapshot {
 				}
 			}
 
+			// Band, pressure and pace are computed at now, so they follow the
+			// clock between readings. After the reset passes, the window's own
+			// figures are over; it keeps the band of its last reading until the
+			// next reading opens the new period.
+			profile := s.profileFor(st.provider, sw)
+			pace := ClassifyWindow(sw, now, th, profile)
 			band := ""
 			var pressure *float64
 			if st.status == "available" {
-				b := sw.Band
+				b, p := pace.Band, pace.Pressure
+				if sw.ResetsAt != nil && !now.Before(*sw.ResetsAt) {
+					b, p = sw.Band, sw.Pressure
+				}
 				if wName == "session" && (b == PlanBandUnder || b == PlanBandLocked) {
 					b = PlanBandOK
 				}
 				band = string(b)
-				pressure = sw.Pressure
+				pressure = p
 			}
 
 			key := histKey{name: wName, model: sw.Model, period: period}
@@ -464,11 +528,10 @@ func (s *Store) snapshotLocked() PlanSnapshot {
 				series = []PlanHistoryPoint{}
 			}
 
-			bp, ok := s.profiles[burnKey(st.provider, wName)]
-			if !ok {
-				bp = BurnProfile{Fallback: true}
+			bpCopy := BurnProfile{Fallback: true}
+			if profile != nil {
+				bpCopy = *profile
 			}
-			bpCopy := bp
 
 			limitSec := float64(sw.LimitWindow) / 1e9
 			planWindows = append(planWindows, PlanWindow{
@@ -482,6 +545,10 @@ func (s *Store) snapshotLocked() PlanSnapshot {
 				Pressure:           pressure,
 				History:            series,
 				BurnProfile:        &bpCopy,
+				PacePercent:        pace.Expected,
+				GapPercent:         pace.Gap(sw),
+				PaceBasis:          pace.Basis,
+				PaceLine:           PaceLinePoints(sw, profile),
 			})
 		}
 
@@ -508,10 +575,112 @@ func (s *Store) snapshotLocked() PlanSnapshot {
 		atStr = latestAttempt.UTC().Format(time.RFC3339Nano)
 	}
 	return PlanSnapshot{
-		At:       atStr,
-		Pending:  false,
-		Backends: backends,
+		At:         atStr,
+		ComputedAt: computedAt,
+		Pending:    false,
+		Backends:   backends,
 	}
+}
+
+// profileFor is the learned burn profile of w's canonical window, or nil.
+// The returned value is a copy.
+func (s *Store) profileFor(provider string, w StoredWindow) *BurnProfile {
+	name := canonicalWindowName(provider, w.Name, w.Model, float64(w.LimitWindow))
+	p, ok := s.profiles[burnKey(provider, name)]
+	if !ok {
+		return nil
+	}
+	return &p
+}
+
+// sameWindow reports whether a and b are the same allowance window in the same
+// period: canonical name, model and reset bucket, as the chart groups them.
+func sameWindow(provider string, a, b StoredWindow) bool {
+	if canonicalWindowName(provider, a.Name, a.Model, float64(a.LimitWindow)) !=
+		canonicalWindowName(provider, b.Name, b.Model, float64(b.LimitWindow)) ||
+		!strings.EqualFold(a.Model, b.Model) || (a.ResetsAt == nil) != (b.ResetsAt == nil) {
+		return false
+	}
+	return a.ResetsAt == nil || resetBucket(a.ResetsAt.UTC()) == resetBucket(b.ResetsAt.UTC())
+}
+
+func clampSessionBand(name string, b PlanBand) PlanBand {
+	if strings.EqualFold(name, "session") && (b == PlanBandUnder || b == PlanBandLocked) {
+		return PlanBandOK
+	}
+	return b
+}
+
+// recordBandChangesLocked writes one history sample per available provider
+// whose windows' band at now differs from the band of that window in the
+// provider's latest stored sample, so the chart shows every excursion between
+// readings. The sample repeats the provider's current reading with bands and
+// pressure computed at now and BandChange set; afterwards the latest sample
+// matches, so a band change yields exactly one extra sample. Windows whose
+// reset has passed, and windows absent from the latest sample, are not
+// compared. It reports whether any sample was written.
+func (s *Store) recordBandChangesLocked(now time.Time) (bool, error) {
+	providers := make([]string, 0, len(s.states))
+	for p := range s.states {
+		providers = append(providers, p)
+	}
+	sort.Strings(providers)
+	th := DefaultPlanThresholds()
+	nowISO := now.UTC().Format(time.RFC3339Nano)
+	wrote := false
+	for _, provider := range providers {
+		st := s.states[provider]
+		rows := s.history[provider]
+		if st.status != "available" || len(st.reading.Windows) == 0 || len(rows) == 0 {
+			continue
+		}
+		latest := rows[len(rows)-1]
+		latestAt, err := parseRFC3339(latest.observedAt)
+		if err != nil || !now.After(latestAt) {
+			continue
+		}
+		sample := cloneReading(st.reading)
+		sample.ObservedAt = now
+		sample.AttemptedAt = now
+		sample.BandChange = true
+		changed := false
+		for i, w := range sample.Windows {
+			if w.ResetsAt == nil || !now.Before(*w.ResetsAt) {
+				continue
+			}
+			pace := ClassifyWindow(w, now, th, s.profileFor(provider, w))
+			sample.Windows[i].Band = pace.Band
+			sample.Windows[i].Pressure = pace.Pressure
+			for _, prev := range latest.reading.Windows {
+				if sameWindow(provider, w, prev) {
+					if clampSessionBand(prev.Name, prev.Band) != pace.Band {
+						changed = true
+					}
+					break
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+		payload, err := json.Marshal(sample)
+		if err != nil {
+			return wrote, err
+		}
+		res, err := s.db.Exec(
+			`INSERT OR IGNORE INTO usage_history (provider, observed_at, reading_json) VALUES (?, ?, ?)`,
+			provider, nowISO, string(payload),
+		)
+		if err != nil {
+			return wrote, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
+		}
+		s.addHistoryLocked(provider, nowISO, sample)
+		wrote = true
+	}
+	return wrote, nil
 }
 
 type histKey struct {
@@ -622,8 +791,13 @@ func (s *Store) afterWrite(r StoredReading, attemptedISO, observedISO string, in
 	if samplesAdded > 0 {
 		s.recomputeProfilesLocked()
 	}
-	if inserted || stateChanged {
-		if err := s.publishLocked(); err != nil {
+	now := s.now().UTC()
+	banded, err := s.recordBandChangesLocked(now)
+	if err != nil {
+		return false, err
+	}
+	if inserted || stateChanged || banded {
+		if err := s.publishLocked(now); err != nil {
 			return false, err
 		}
 	}
@@ -809,6 +983,9 @@ func (s *Store) reloadMemory() error {
 }
 
 func burnSamplesOf(provider, observedAt string, reading StoredReading) []burnSample {
+	if reading.BandChange {
+		return nil
+	}
 	at, err := parseRFC3339(observedAt)
 	if err != nil {
 		return nil
@@ -884,6 +1061,10 @@ func readingSame(a, b StoredReading) bool {
 	return err1 == nil && err2 == nil && bytes.Equal(ab, bb)
 }
 
+// downsampleHistory keeps about limit points: the first and last, one per
+// bucket, and every point whose band differs from the point before it, so a
+// short band excursion survives downsampling (the series can exceed limit by
+// the number of band changes).
 func downsampleHistory(points []PlanHistoryPoint, limit int) []PlanHistoryPoint {
 	n := len(points)
 	if n <= limit || limit < 2 {
@@ -898,7 +1079,7 @@ func downsampleHistory(points []PlanHistoryPoint, limit int) []PlanHistoryPoint 
 			continue
 		}
 		bucket := (i * (limit - 1)) / (n - 1)
-		if bucket != prevBucket {
+		if bucket != prevBucket || points[i].Band != points[i-1].Band {
 			out = append(out, points[i])
 			prevBucket = bucket
 		}

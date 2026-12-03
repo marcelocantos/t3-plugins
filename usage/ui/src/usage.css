@@ -205,25 +205,28 @@ body {
 .plan-tip-table td.plan-avail.plan-under { color: var(--plan-under); }
 .plan-tip-table td.plan-avail.plan-locked { color: var(--plan-locked); }
 
-.plan-tip-table td.plan-burn {
+/* Burn charts: in the details table and on the ?charts page. */
+.plan-burn {
   color: var(--green);
+  --plan-burn-line-width: 1.5px;
+  --plan-burn-mark-scale: 3;
+}
+.plan-tip-table td.plan-burn {
   width: 38%;
   min-width: 90px;
   padding: 4px 6px;
   vertical-align: bottom;
-  --plan-burn-line-width: 1.5px;
-  --plan-burn-mark-scale: 3;
 }
-.plan-tip-table td.plan-burn.plan-ahead,
-.plan-tip-table td.plan-burn .plan-burn-stop.plan-ahead { color: var(--amber); }
-.plan-tip-table td.plan-burn.plan-hot,
-.plan-tip-table td.plan-burn .plan-burn-stop.plan-hot { color: var(--red); }
-.plan-tip-table td.plan-burn.plan-under,
-.plan-tip-table td.plan-burn .plan-burn-stop.plan-under { color: var(--plan-under); }
-.plan-tip-table td.plan-burn.plan-locked,
-.plan-tip-table td.plan-burn .plan-burn-stop.plan-locked { color: var(--plan-locked); }
-.plan-tip-table td.plan-burn .plan-burn-stop { color: var(--green); stop-color: currentColor; }
-.plan-tip-table td.plan-burn .plan-burn-svg {
+.plan-burn.plan-ahead,
+.plan-burn .plan-burn-stop.plan-ahead { color: var(--amber); }
+.plan-burn.plan-hot,
+.plan-burn .plan-burn-stop.plan-hot { color: var(--red); }
+.plan-burn.plan-under,
+.plan-burn .plan-burn-stop.plan-under { color: var(--plan-under); }
+.plan-burn.plan-locked,
+.plan-burn .plan-burn-stop.plan-locked { color: var(--plan-locked); }
+.plan-burn .plan-burn-stop { color: var(--green); stop-color: currentColor; }
+.plan-burn .plan-burn-svg {
   display: block;
   width: 100%;
   height: 28px;
@@ -232,15 +235,15 @@ body {
   border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
   border-radius: 2px;
 }
-.plan-tip-table td.plan-burn .plan-burn-plot { fill: #fff; }
-.plan-tip-table td.plan-burn .plan-burn-pace {
+.plan-burn .plan-burn-plot { fill: #fff; }
+.plan-burn .plan-burn-pace {
   fill: none;
   stroke: rgb(0 0 0 / 0.3);
   stroke-width: 1px;
   stroke-dasharray: 3 2;
   vector-effect: non-scaling-stroke;
 }
-.plan-tip-table td.plan-burn .plan-burn-line {
+.plan-burn .plan-burn-line {
   fill: none;
   stroke: currentColor;
   stroke-width: var(--plan-burn-line-width);
@@ -248,12 +251,12 @@ body {
   stroke-linecap: butt;
   stroke-linejoin: round;
 }
-.plan-tip-table td.plan-burn .plan-burn-now.plan-burn-ok { color: var(--green); }
-.plan-tip-table td.plan-burn .plan-burn-now.plan-ahead { color: var(--amber); }
-.plan-tip-table td.plan-burn .plan-burn-now.plan-hot { color: var(--red); }
-.plan-tip-table td.plan-burn .plan-burn-now.plan-under { color: var(--plan-under); }
-.plan-tip-table td.plan-burn .plan-burn-now.plan-locked { color: var(--plan-locked); }
-.plan-tip-table td.plan-burn .plan-burn-now {
+.plan-burn .plan-burn-now.plan-burn-ok { color: var(--green); }
+.plan-burn .plan-burn-now.plan-ahead { color: var(--amber); }
+.plan-burn .plan-burn-now.plan-hot { color: var(--red); }
+.plan-burn .plan-burn-now.plan-under { color: var(--plan-under); }
+.plan-burn .plan-burn-now.plan-locked { color: var(--plan-locked); }
+.plan-burn .plan-burn-now {
   fill: none;
   stroke: currentColor;
   stroke-width: calc(var(--plan-burn-line-width) * var(--plan-burn-mark-scale));
@@ -289,8 +292,8 @@ body {
 
 /* Burn chart hover: a cursor line plus the reading in force at that moment. */
 .plan-burn-chart { position: relative; }
-.plan-tip-table td.plan-burn .plan-burn-svg { cursor: crosshair; }
-.plan-tip-table td.plan-burn .plan-burn-cursor {
+.plan-burn .plan-burn-svg { cursor: crosshair; }
+.plan-burn .plan-burn-cursor {
   stroke: rgb(0 0 0 / 0.6);
   stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
@@ -311,8 +314,39 @@ body {
   pointer-events: none;
 }
 .plan-burn-label.plan-burn-label-left { transform: translateX(calc(-100% - 4px)); }
-.plan-tip-table td.plan-burn .plan-burn-cursor.plan-burn-ok { stroke: var(--green); }
-.plan-tip-table td.plan-burn .plan-burn-cursor.plan-ahead { stroke: var(--amber); }
-.plan-tip-table td.plan-burn .plan-burn-cursor.plan-hot { stroke: var(--red); }
-.plan-tip-table td.plan-burn .plan-burn-cursor.plan-under { stroke: var(--plan-under); }
-.plan-tip-table td.plan-burn .plan-burn-cursor.plan-locked { stroke: var(--plan-locked); }
+.plan-burn .plan-burn-cursor.plan-burn-ok { stroke: var(--green); }
+.plan-burn .plan-burn-cursor.plan-ahead { stroke: var(--amber); }
+.plan-burn .plan-burn-cursor.plan-hot { stroke: var(--red); }
+.plan-burn .plan-burn-cursor.plan-under { stroke: var(--plan-under); }
+.plan-burn .plan-burn-cursor.plan-locked { stroke: var(--plan-locked); }
+
+/* Full-width chart view (?charts): one large burn chart per window, stacked. */
+.usage-charts-page {
+  min-height: 100vh;
+  padding: 12px 16px 24px;
+  background: var(--bg);
+  color: var(--text);
+}
+.usage-charts { display: flex; flex-direction: column; gap: 18px; width: 100%; }
+.usage-chart { min-width: 0; }
+.usage-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.usage-chart-head .model-icon { width: 16px; height: 16px; align-self: center; color: var(--text-muted); }
+.usage-chart-provider { font-weight: 700; }
+.usage-chart-window { color: var(--text-dim); }
+.usage-chart-used { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--green); }
+.usage-chart-band { color: var(--green); }
+.usage-chart-used.plan-ahead, .usage-chart-band.plan-ahead { color: var(--amber); }
+.usage-chart-used.plan-hot, .usage-chart-band.plan-hot { color: var(--red); }
+.usage-chart-used.plan-under, .usage-chart-band.plan-under { color: var(--plan-under); }
+.usage-chart-used.plan-locked, .usage-chart-band.plan-locked { color: var(--plan-locked); }
+.usage-chart-meta { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.usage-chart-plot { width: 100%; --plan-burn-line-width: 2px; }
+.usage-chart-plot .plan-burn-svg { height: clamp(140px, 26vh, 320px); }
+.usage-chart-plot .plan-burn-label { top: 4px; font-size: 12px; line-height: 16px; padding: 0 5px; }

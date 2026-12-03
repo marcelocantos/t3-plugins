@@ -26,10 +26,11 @@ func TestBandClassification(t *testing.T) {
 	t.Run("exhausted", func(t *testing.T) {
 		used, rem := 100.0, 0.0
 		reset := now.Add(24 * time.Hour)
-		band, p := ClassifyWindow(StoredWindow{
+		pace := ClassifyWindow(StoredWindow{
 			Name: "weekly", UsedPercent: &used, RemainingPercent: &rem,
 			ResetsAt: &reset, LimitWindow: int64(7 * 24 * time.Hour),
-		}, now, th)
+		}, now, th, nil)
+		band, p := pace.Band, pace.Pressure
 		if band != PlanBandExhausted || p != nil {
 			t.Fatalf("got band=%q pressure=%v, want exhausted/nil", band, p)
 		}
@@ -39,20 +40,21 @@ func TestBandClassification(t *testing.T) {
 		used, rem := 77.0, 23.0
 		// ~14h left out of 7d -> elapsed ~91.6%, used 77% -> pressure ~ -0.79 (under)
 		reset := now.Add(14 * time.Hour)
-		band, p := ClassifyWindow(StoredWindow{
+		pace := ClassifyWindow(StoredWindow{
 			Name: "weekly", UsedPercent: &used, RemainingPercent: &rem,
 			ResetsAt: &reset, LimitWindow: int64(7 * 24 * time.Hour),
-		}, now, th)
+		}, now, th, nil)
+		band, p := pace.Band, pace.Pressure
 		if band != PlanBandUnder || p == nil || *p > th.WasteUnderLn {
 			t.Fatalf("weekly got band=%q pressure=%v, want under", band, p)
 		}
 
 		// Same ratio on a session window clamps under -> ok.
 		sReset := now.Add(25 * time.Minute)
-		sBand, _ := ClassifyWindow(StoredWindow{
+		sBand := ClassifyWindow(StoredWindow{
 			Name: "session", UsedPercent: &used, RemainingPercent: &rem,
 			ResetsAt: &sReset, LimitWindow: int64(5 * time.Hour),
-		}, now, th)
+		}, now, th, nil).Band
 		if sBand != PlanBandOK {
 			t.Fatalf("session got band=%q, want ok", sBand)
 		}
@@ -62,10 +64,11 @@ func TestBandClassification(t *testing.T) {
 		used, rem := 90.0, 10.0
 		// 6 days left out of 7 -> burning way too fast
 		reset := now.Add(6 * 24 * time.Hour)
-		band, p := ClassifyWindow(StoredWindow{
+		pace := ClassifyWindow(StoredWindow{
 			Name: "weekly", UsedPercent: &used, RemainingPercent: &rem,
 			ResetsAt: &reset, LimitWindow: int64(7 * 24 * time.Hour),
-		}, now, th)
+		}, now, th, nil)
+		band, p := pace.Band, pace.Pressure
 		if band != PlanBandHot || p == nil || *p < th.PanicRedLn {
 			t.Fatalf("got band=%q pressure=%v, want hot", band, p)
 		}
@@ -73,10 +76,11 @@ func TestBandClassification(t *testing.T) {
 
 	t.Run("untouched_without_reset", func(t *testing.T) {
 		used, rem := 0.0, 100.0
-		band, p := ClassifyWindow(StoredWindow{
+		pace := ClassifyWindow(StoredWindow{
 			Name: "weekly", UsedPercent: &used, RemainingPercent: &rem,
 			LimitWindow: int64(7 * 24 * time.Hour),
-		}, now, th)
+		}, now, th, nil)
+		band, p := pace.Band, pace.Pressure
 		if band != PlanBandOK || p != nil {
 			t.Fatalf("got band=%q pressure=%v, want ok/nil", band, p)
 		}

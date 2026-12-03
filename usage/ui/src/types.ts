@@ -7,10 +7,10 @@ export type PlanHistoryPoint = {
   band?: string;
 };
 
-export type BurnProfile = {
-  weekday_shares: number[];
-  windows: number;
-  fallback: boolean;
+// One point on the meter's served expected-used curve for a window's period.
+export type PacePoint = {
+  at: string;
+  used_percent: number;
 };
 
 export type PlanWindow = {
@@ -25,7 +25,13 @@ export type PlanWindow = {
   limit_window_seconds?: number | null;
   status?: string;
   history?: PlanHistoryPoint[] | null;
-  burn_profile?: BurnProfile | null;
+  // Pace is computed by the meter, never here: pace_percent is the expected used
+  // percent at the snapshot's computed_at, gap_percent is pace minus used
+  // (positive = behind), and pace_line is the expected-used curve (the dashed line).
+  pace_percent?: number | null;
+  gap_percent?: number | null;
+  pace_basis?: string | null;
+  pace_line?: PacePoint[] | null;
 };
 
 export type PlanBackend = {
@@ -44,6 +50,7 @@ export type PlanBackend = {
 
 export type PlanSnapshot = {
   at?: string;
+  computed_at?: string;
   pending?: boolean;
   error?: string;
   backends?: PlanBackend[];

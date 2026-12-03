@@ -36,7 +36,7 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
             <tbody key={`${backend.provider}-${index}`} aria-label={label}>
               {windows.map((win, i) => {
                 const reading = win && readingWindow(win, stale);
-                const paint = reading ? formatWindow(reading, now).className : '';
+                const paint = reading ? formatWindow(reading).className : '';
                 const readable = reading && usedPercentOf(reading) !== null && reading.status !== 'unavailable';
                 return (
                   <tr key={i} data-provider={backend.provider} className={stale ? 'usage-detail-stale' : ''}>
