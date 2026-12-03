@@ -286,3 +286,28 @@ body {
   white-space: nowrap;
   border: 0;
 }
+
+/* Burn chart hover: a cursor line plus the reading in force at that moment. */
+.plan-burn-chart { position: relative; }
+.plan-tip-table td.plan-burn .plan-burn-svg { cursor: crosshair; }
+.plan-tip-table td.plan-burn .plan-burn-cursor {
+  stroke: rgb(0 0 0 / 0.6);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.plan-burn-label {
+  position: absolute;
+  top: 2px;
+  transform: translateX(4px);
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.9);
+  color: #222;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.plan-burn-label.plan-burn-label-left { transform: translateX(calc(-100% - 4px)); }
