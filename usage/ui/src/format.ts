@@ -58,12 +58,12 @@ function formatInstantParts(at: Date, opts: Intl.DateTimeFormatOptions): string 
 }
 
 // Hover label for a burn chart: the time of day, plus the weekday for windows longer than a
-// day, or the date for windows longer than a week.
+// day, and the weekday and day/month for windows longer than a week.
 export function burnInstant(ms: number, windowSeconds: number | null, timeZone?: string): string {
   const day = HOURS_PER_DAY * MINUTES_PER_HOUR * SECONDS_PER_MINUTE;
   const seconds = windowSeconds ?? 0;
   const opts: Intl.DateTimeFormatOptions = { timeZone, hour: '2-digit', minute: '2-digit', hour12: false };
-  if (seconds > DAYS_PER_WEEK * day) Object.assign(opts, { day: 'numeric', month: 'short' });
+  if (seconds > DAYS_PER_WEEK * day) Object.assign(opts, { weekday: 'short', day: 'numeric', month: 'numeric' });
   else if (seconds > day) opts.weekday = 'short';
   return formatInstantParts(new Date(ms), opts);
 }
