@@ -58,6 +58,8 @@ func run() error {
 	advertise := flag.Bool("advertise", true, "advertise to local T3 Code environments")
 	importJevons := flag.String("import-jevons-db", "", "optional path to Jevons control-replica.db to import historical usage before serving")
 	importOnly := flag.Bool("import-only", false, "exit after --import-jevons-db completes")
+	agyPath := flag.String("agy", "", "agy CLI path for Antigravity limits (default: PATH, then ~/.local/bin/agy)")
+	agyInterval := flag.Duration("agy-interval", 5*time.Minute, "how often to run `agy -p /usage` while T3 reports no Antigravity limits (0 disables)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	helpAgent := flag.Bool("help-agent", false, "print machine-readable usage contract and exit")
 	flag.Parse()
@@ -75,7 +77,7 @@ func run() error {
 			"default_listen":  "127.0.0.1:13707",
 			"default_db":      defaultDBPath(),
 			"default_caches":  defaultCachesDir(),
-			"flags":           []string{"--listen", "--db", "--caches-dir", "--poll-interval", "--pace-interval", "--public-host", "--advertise", "--import-jevons-db", "--import-only", "--version", "--help"},
+			"flags":           []string{"--listen", "--db", "--caches-dir", "--poll-interval", "--pace-interval", "--public-host", "--advertise", "--import-jevons-db", "--import-only", "--agy", "--agy-interval", "--version", "--help"},
 		})
 	}
 	if flag.NArg() != 0 {
@@ -149,6 +151,15 @@ func run() error {
 	defer stop()
 
 	poller := NewPoller(*cachesDir, store, *pollInterval)
+	if *agyInterval > 0 {
+		if bin := findAgy(*agyPath); bin != "" {
+			poller.Deferred = map[string]bool{agyUsageProvider: true}
+			agy := &AgyUsagePoller{Binary: bin, CachesDir: *cachesDir, Store: store, Interval: *agyInterval}
+			go agy.Run(ctx)
+		} else {
+			slog.Warn("agy not found; Antigravity limits stay as T3 reports them")
+		}
+	}
 	// Perform one synchronous scan before serving so first request is warm.
 	poller.PollOnce(time.Now().UTC())
 	go poller.Run(ctx)

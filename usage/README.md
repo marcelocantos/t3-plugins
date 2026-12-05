@@ -14,6 +14,14 @@ data changes and once a minute as pace moves with the clock:
 - **Usage snapshot API** (`GET /api/plan-usage`), compatible with the Android usage widget over
   `jevons.canticode.com`.
 
+**Antigravity limits come from the agy CLI.** T3 Code 0.9 stopped reading Antigravity limits
+(upstream #43026: its probe called Google's internal quota APIs, which can get an account
+flagged). While `~/.t3/caches/antigravity.json` carries no `usageLimits`, the daemon runs Google's
+own CLI, `agy -p /usage`, every `--agy-interval` (default 5m; `0` disables) and records its rows as
+the same Gem 5h / Gem Wk / 3P 5h / 3P Wk windows. If T3 publishes Antigravity limits again, the
+cache wins and agy stays idle. `--agy` overrides the binary (default: `PATH`, then
+`~/.local/bin/agy`).
+
 ## Pace: one definition, computed here
 
 The meter is the single source of truth for pace. "On pace" is the window's learned weekday burn

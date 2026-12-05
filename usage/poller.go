@@ -23,6 +23,9 @@ type Poller struct {
 	Store     *Store
 	Sources   []trackedCacheSource
 	Interval  time.Duration
+	// Deferred names providers whose limits another poller records whenever
+	// T3's cache carries none.
+	Deferred map[string]bool
 
 	stamps map[string]fileStamp
 }
@@ -60,6 +63,12 @@ func (p *Poller) PollOnce(now time.Time) int {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			slog.Warn("read cache file failed", "provider", src.Provider, "path", path, "err", err)
+			continue
+		}
+		if p.Deferred[src.Provider] && !cacheHasUsageLimits(raw) {
+			// Another source (the agy CLI) supplies this provider's limits while
+			// T3 reads none; recording T3's "unavailable" would mask them.
+			p.stamps[src.Provider] = stamp
 			continue
 		}
 		reading, err := ParseT3Cache(src.Provider, raw, now)
