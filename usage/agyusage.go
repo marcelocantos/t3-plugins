@@ -30,6 +30,7 @@ import (
 const (
 	agyUsageProvider  = "antigravity"
 	agyUsageTimeout   = 90 * time.Second
+	agyUsageAttempts  = 2
 	agyFiveHourMins   = 5 * 60
 	agyWeekMins       = 7 * 24 * 60
 	agyGeminiPool     = "Gemini Models"
@@ -123,20 +124,56 @@ func (p *AgyUsagePoller) t3HasAntigravityLimits() bool {
 	return err == nil && cacheHasUsageLimits(raw)
 }
 
-// PollOnce runs `agy -p /usage` once and records the reading.
+// agyEnv returns the environment for agy with a do-nothing `open` first on
+// PATH. When agy's token refresh overruns its own 10 s limit, print mode falls
+// back to interactive sign-in and opens a browser page, although nobody can
+// answer it from a background service. The stub swallows that page. The
+// refreshed token is saved all the same, so the next attempt succeeds.
+func agyEnv() ([]string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(cache, "t3-usage", "no-browser")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	// The stub records the time only: the URL it is passed carries OAuth state.
+	stub := "#!/bin/sh\necho \"$(date '+%Y-%m-%d %H:%M:%S') browser sign-in suppressed\" >> \"$(dirname \"$0\")/suppressed.log\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "open"), []byte(stub), 0o700); err != nil {
+		return nil, err
+	}
+	return append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH")), nil
+}
+
+// PollOnce runs `agy -p /usage` and records the reading. A failed run is tried
+// once more: the usual failure is a slow token refresh, which the first run
+// has completed by the time it gives up.
 func (p *AgyUsagePoller) PollOnce(ctx context.Context) {
 	if p.t3HasAntigravityLimits() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, p.Binary, "-p", "/usage", "--print-timeout", "60s")
-	// A neutral working directory: agy treats its cwd as the workspace.
-	cmd.Dir = os.TempDir()
-	out, err := cmd.Output()
+	env, err := agyEnv()
+	if err != nil {
+		slog.Warn("agy /usage skipped: cannot set up the browser stub", "err", err)
+		return
+	}
+	var out []byte
+	for attempt := 1; attempt <= agyUsageAttempts; attempt++ {
+		runCtx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
+		cmd := exec.CommandContext(runCtx, p.Binary, "-p", "/usage", "--print-timeout", "60s")
+		// A neutral working directory: agy treats its cwd as the workspace.
+		cmd.Dir = os.TempDir()
+		cmd.Env = env
+		out, err = cmd.Output()
+		cancel()
+		if err == nil {
+			break
+		}
+		slog.Warn("agy /usage failed", "binary", p.Binary, "attempt", attempt, "err", err)
+	}
 	attemptedAt := time.Now().UTC()
 	if err != nil {
-		slog.Warn("agy /usage failed", "binary", p.Binary, "err", err)
 		return
 	}
 	windows, err := ParseAgyUsage(string(out))
