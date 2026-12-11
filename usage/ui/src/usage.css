@@ -90,10 +90,7 @@ body {
   width: 20px;
   height: 20px;
   display: block;
-  opacity: 0.85;
 }
-#plan-ticker .plan-icon .model-icon[data-mark="cursor"],
-#plan-ticker .plan-icon .model-icon[data-mark="claude-splat"] { color: var(--text-muted); }
 .usage-windows { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 #plan-ticker.usage-sidebar .plan-win {
   display: grid;
@@ -337,7 +334,7 @@ body {
   margin-bottom: 6px;
   font-size: 13px;
 }
-.usage-chart-head .model-icon { width: 16px; height: 16px; align-self: center; color: var(--text-muted); }
+.usage-chart-head .model-icon { width: 16px; height: 16px; align-self: center; }
 .usage-chart-provider { font-weight: 700; }
 .usage-chart-window { color: var(--text-dim); }
 .usage-chart-used { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--green); }
@@ -369,3 +366,7 @@ body {
   letter-spacing: -0.02em;
   pointer-events: none;
 }
+
+/* Vendor marks take T3's colour for the current theme. */
+.model-icon { color: var(--mark-dark, currentColor); }
+[data-theme="light"] .model-icon { color: var(--mark-light, currentColor); }
