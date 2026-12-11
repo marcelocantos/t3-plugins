@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { BurnChart } from './BurnChart';
-import { CompanyMark } from './companyMark';
+import { ProviderMark } from './companyMark';
 import { humanDuration, pct, rolloverCell, windowLabel } from './format';
 import { formatWindow, providerIsStale, readingWindow } from './pace';
 import { usedPercentOf, type PlanBackend } from './types';
@@ -14,6 +14,24 @@ export const providerNames: Record<string, string> = {
   cursor: 'Cursor',
   antigravity: 'Antigravity',
 };
+
+// The provider's name as T3 shows it, falling back for a backend whose cache
+// the meter has not read since it started.
+export function providerLabel(backend: PlanBackend, fallback = 'Provider'): string {
+  const provider = backend.provider || '';
+  return backend.display_name || providerNames[provider] || provider || fallback;
+}
+
+export function BackendMark({ backend }: { backend: PlanBackend }) {
+  return (
+    <ProviderMark
+      driver={backend.driver}
+      provider={backend.provider}
+      badge={backend.badge}
+      accentColor={backend.accent_color}
+    />
+  );
+}
 
 export function UsageDetails({ backends, disconnected, now }: { backends: PlanBackend[]; disconnected: boolean; now: number }) {
   return (
@@ -31,7 +49,7 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
         {backends.map((backend, index) => {
           const stale = providerIsStale(backend, disconnected, now);
           const windows = backend.windows?.length ? backend.windows : [null];
-          const label = providerNames[backend.provider || ''] || backend.provider || 'Provider';
+          const label = providerLabel(backend);
           return (
             <tbody key={`${backend.provider}-${index}`} aria-label={label}>
               {windows.map((win, i) => {
@@ -42,7 +60,7 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
                   <tr key={i} data-provider={backend.provider} className={stale ? 'usage-detail-stale' : ''}>
                     {i === 0 && (
                       <th scope="rowgroup" rowSpan={windows.length} title={label}>
-                        <CompanyMark provider={backend.provider} />
+                        <BackendMark backend={backend} />
                         <span className="usage-sr-only">{label}</span>
                       </th>
                     )}
@@ -65,7 +83,7 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
       {backends.map((backend, index) => {
         const at = Date.parse(backend.success_at || '');
         const stale = providerIsStale(backend, disconnected, now);
-        const label = providerNames[backend.provider || ''] || backend.provider || 'provider';
+        const label = providerLabel(backend, 'provider');
         return (
           <div className="usage-detail-note" key={`${backend.provider}-${index}`}>
             <span>{label}: </span>

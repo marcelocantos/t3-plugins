@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,20 +18,21 @@ type fileStamp struct {
 }
 
 // Poller periodically checks T3 Code's provider cache files and ingests new
-// readings into the SQLite store.
+// readings into the SQLite store. Every cache whose driver the meter tracks is
+// an instance to record, so another account of a driver is picked up as soon
+// as T3 writes its cache.
 type Poller struct {
 	CachesDir string
 	Store     *Store
-	Sources   []trackedCacheSource
 	Interval  time.Duration
 	// Deferred names providers whose limits another poller records whenever
 	// T3's cache carries none.
 	Deferred map[string]bool
 
-	stamps map[string]fileStamp
+	stamps map[string]fileStamp // by cache file name
 }
 
-// NewPoller constructs a Poller with the default tracked T3 cache sources.
+// NewPoller constructs a Poller over every tracked T3 cache in cachesDir.
 func NewPoller(cachesDir string, store *Store, interval time.Duration) *Poller {
 	if interval <= 0 {
 		interval = 15 * time.Second
@@ -38,50 +40,79 @@ func NewPoller(cachesDir string, store *Store, interval time.Duration) *Poller {
 	return &Poller{
 		CachesDir: cachesDir,
 		Store:     store,
-		Sources:   defaultCacheSources,
 		Interval:  interval,
 		stamps:    map[string]fileStamp{},
 	}
 }
 
-// PollOnce scans each configured T3 cache file once and records any changed file.
+// PollOnce scans the caches directory once and records every changed cache of
+// a tracked driver.
 func (p *Poller) PollOnce(now time.Time) int {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	entries, err := os.ReadDir(p.CachesDir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Warn("read caches directory failed", "path", p.CachesDir, "err", err)
+		}
+		return 0
+	}
 	ingested := 0
-	for _, src := range p.Sources {
-		path := filepath.Join(p.CachesDir, src.File)
-		info, err := os.Stat(path)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || filepath.Ext(name) != ".json" {
+			continue
+		}
+		path := filepath.Join(p.CachesDir, name)
+		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
 		stamp := fileStamp{modTime: info.ModTime(), size: info.Size()}
-		if prev, ok := p.stamps[src.Provider]; ok && prev == stamp {
+		if prev, ok := p.stamps[name]; ok && prev == stamp {
 			continue
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			slog.Warn("read cache file failed", "provider", src.Provider, "path", path, "err", err)
+			slog.Warn("read cache file failed", "path", path, "err", err)
 			continue
 		}
-		if p.Deferred[src.Provider] && !cacheHasUsageLimits(raw) {
+		var id t3CacheIdentity
+		if err := json.Unmarshal(raw, &id); err != nil {
+			// T3 may be mid-write; the next tick retries.
+			slog.Warn("parse cache file failed", "path", path, "err", err)
+			continue
+		}
+		provider, tracked := instanceProvider(id.InstanceID, id.Driver)
+		if !tracked {
+			p.stamps[name] = stamp
+			continue
+		}
+		p.Store.SetInstance(provider, InstanceMeta{
+			InstanceID:  id.InstanceID,
+			Driver:      id.Driver,
+			DisplayName: id.DisplayName,
+			AccentColor: id.AccentColor,
+			Badge:       id.Badge,
+		})
+		if p.Deferred[provider] && !cacheHasUsageLimits(raw) {
 			// Another source (the agy CLI) supplies this provider's limits while
 			// T3 reads none; recording T3's "unavailable" would mask them.
-			p.stamps[src.Provider] = stamp
+			p.stamps[name] = stamp
 			continue
 		}
-		reading, err := ParseT3Cache(src.Provider, raw, now)
+		reading, err := ParseT3Cache(provider, raw, now)
 		if err != nil {
-			slog.Warn("parse cache file failed", "provider", src.Provider, "path", path, "err", err)
+			slog.Warn("parse cache file failed", "provider", provider, "path", path, "err", err)
 			continue
 		}
 		changed, err := p.Store.RecordReading(reading)
 		if err != nil {
-			slog.Warn("record reading failed", "provider", src.Provider, "err", err)
+			slog.Warn("record reading failed", "provider", provider, "err", err)
 			continue
 		}
-		p.stamps[src.Provider] = stamp
+		p.stamps[name] = stamp
 		if changed {
 			ingested++
 			slog.Info("ingested usage reading",

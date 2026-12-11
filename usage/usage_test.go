@@ -348,6 +348,7 @@ func TestServerProtocolAndSecurity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(cachesDir, "antigravity.json"), []byte(`{
+		"instanceId": "antigravity", "driver": "antigravity", "displayName": "Antigravity",
 		"status": "ready", "installed": true, "checkedAt": "2026-11-22T11:05:00Z",
 		"auth": {"status": "authenticated"},
 		"usageLimits": {

@@ -3,11 +3,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CompanyMark } from './companyMark';
 import { formatWindow, providerIsStale, readingWindow } from './pace';
 import { gaugeFillPercent, usedPercentOf, type PlanBackend, type PlanSnapshot, type PlanWindow } from './types';
 import { UsageCharts } from './UsageCharts';
-import { providerNames, UsageDetails } from './UsageDetails';
+import { BackendMark, providerLabel, UsageDetails } from './UsageDetails';
 import './usage.css';
 
 const REFRESH_MS = 30_000;
@@ -56,14 +55,13 @@ function UsageWindow({ window: win, stale }: { window: PlanWindow; stale: boolea
 }
 
 function Provider({ backend, disconnected, now }: { backend: PlanBackend; disconnected: boolean; now: number }) {
-  const name = backend.provider || 'Unknown provider';
-  const label = providerNames[name] || name;
+  const label = providerLabel(backend, 'Unknown provider');
   const windows = Array.isArray(backend.windows) ? backend.windows : [];
   const stale = providerIsStale(backend, disconnected, now);
   return (
     <section className={`plan-group ${stale ? 'plan-stale' : ''}`} aria-label={label}>
       <span className="plan-icon" title={label}>
-        <CompanyMark provider={name} />
+        <BackendMark backend={backend} />
       </span>
       <div className="usage-windows">
         {windows.map((win, i) => (

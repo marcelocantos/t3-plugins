@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { BurnChart } from './BurnChart';
-import { CompanyMark } from './companyMark';
 import { pct, rolloverCell, windowLabel } from './format';
 import { formatWindow, providerIsStale, readingWindow } from './pace';
 import { usedPercentOf, type PlanBackend } from './types';
-import { providerNames } from './UsageDetails';
+import { BackendMark, providerLabel } from './UsageDetails';
 
 // Served band names as the owner reads them on a chart heading.
 const bandWords: Record<string, string> = {
@@ -29,13 +28,13 @@ export function UsageCharts({ backends, disconnected, now }: { backends: PlanBac
     <div className="usage-charts">
       {backends.map((backend, index) => {
         const stale = providerIsStale(backend, disconnected, now);
-        const label = providerNames[backend.provider || ''] || backend.provider || 'Provider';
+        const label = providerLabel(backend);
         const windows = backend.windows || [];
         if (!windows.length) {
           return (
             <section key={`${backend.provider}-${index}`} className="usage-chart usage-detail-stale" aria-label={label}>
               <header className="usage-chart-head">
-                <CompanyMark provider={backend.provider} />
+                <BackendMark backend={backend} />
                 <span className="usage-chart-provider">{label}</span>
                 <span className="usage-note">{backend.reason || 'No reading'}</span>
               </header>
@@ -57,7 +56,7 @@ export function UsageCharts({ backends, disconnected, now }: { backends: PlanBac
               aria-label={`${label} ${name}`}
             >
               <header className="usage-chart-head">
-                <CompanyMark provider={backend.provider} />
+                <BackendMark backend={backend} />
                 <span className="usage-chart-provider">{label}</span>
                 <span className="usage-chart-window">{name}</span>
                 <span className={`usage-chart-used ${paint.className}`}>{readable ? pct(used) : '—'}</span>

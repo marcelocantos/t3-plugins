@@ -55,6 +55,9 @@ type Store struct {
 	canon    []burnSample
 	legacy   []burnSample
 	profiles map[string]BurnProfile
+	// instances is each provider's T3 presentation from its latest cache. It
+	// is not persisted: the first poll after a restart fills it.
+	instances map[string]InstanceMeta
 
 	// now is the clock served pace, bands and band-change samples are computed
 	// at. OpenStore uses time.Now; tests pin it.
@@ -374,6 +377,25 @@ func (s *Store) ImportJevonsDB(srcPath string) (canonicalCount, legacyCount int,
 	return canonicalCount, legacyCount, nil
 }
 
+// SetInstance records how T3 presents provider's instance and republishes the
+// snapshot when that changes.
+func (s *Store) SetInstance(provider string, meta InstanceMeta) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.instances == nil {
+		s.instances = map[string]InstanceMeta{}
+	}
+	if prev, ok := s.instances[provider]; ok && prev == meta {
+		return
+	}
+	s.instances[provider] = meta
+	if err := s.publishLocked(s.now().UTC()); err != nil {
+		slog.Warn("publish snapshot failed", "err", err)
+	}
+}
+
+// providerOrder ranks driver families; a family's default instance sorts
+// before its other instances.
 var providerOrder = map[string]int{
 	"claude":      0,
 	"codex":       1,
@@ -454,17 +476,27 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 	for _, st := range s.states {
 		states = append(states, st)
 	}
+	rank := func(provider string) (int, bool) {
+		isDefault := true
+		family := provider
+		if meta, ok := s.instances[provider]; ok {
+			family = familyOf(provider, meta.Driver)
+			isDefault = family == provider
+		}
+		r, ok := providerOrder[family]
+		if !ok {
+			r = 50
+		}
+		return r, isDefault
+	}
 	sort.Slice(states, func(i, j int) bool {
-		ri, oki := providerOrder[states[i].provider]
-		if !oki {
-			ri = 50
-		}
-		rj, okj := providerOrder[states[j].provider]
-		if !okj {
-			rj = 50
-		}
+		ri, di := rank(states[i].provider)
+		rj, dj := rank(states[j].provider)
 		if ri != rj {
 			return ri < rj
+		}
+		if di != dj {
+			return di
 		}
 		return states[i].provider < states[j].provider
 	})
@@ -556,8 +588,14 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 		if !staleAt.IsZero() {
 			staleAtStr = staleAt.UTC().Format(time.RFC3339)
 		}
+		meta := s.instances[st.provider]
 		backends = append(backends, PlanBackend{
 			Provider:    st.provider,
+			DisplayName: meta.DisplayName,
+			Driver:      meta.Driver,
+			InstanceID:  meta.InstanceID,
+			AccentColor: meta.AccentColor,
+			Badge:       meta.Badge,
 			Status:      st.status,
 			Reason:      st.reason,
 			PlanType:    st.planType,

@@ -31,6 +31,7 @@ const ICONS: Record<string, { mark: string; viewBox: string; d: string }> = {
 };
 
 const PROVIDER_COMPANY: Record<string, string> = {
+  claudeagent: 'anthropic',
   claude: 'anthropic',
   anthropic: 'anthropic',
   bedrock: 'anthropic',
@@ -59,5 +60,41 @@ export function CompanyMark(props: { provider?: string; company?: string }) {
     >
       <path fill="currentColor" d={icon.d} />
     </svg>
+  );
+}
+
+// Black or white, whichever contrasts more with the accent (WCAG luminance).
+function accentForeground(accent: string): string {
+  const channel = (offset: number) => {
+    const v = Number.parseInt(accent.slice(offset, offset + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000000' : '#ffffff';
+}
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+// The vendor mark for a provider instance, chosen by its T3 driver, with the
+// badge T3 draws on that instance's icon: the served badge text on a circle
+// filled with the instance's accent colour, or a neutral circle without one.
+// The meter serves the badge; an empty badge draws no circle.
+export function ProviderMark(props: { driver?: string; provider?: string; badge?: string; accentColor?: string }) {
+  const company = companyOfProvider(props.driver || '') || companyOfProvider(props.provider || '');
+  const badge = (props.badge || '').trim();
+  const accent = HEX_COLOR.test(props.accentColor || '') ? props.accentColor! : '';
+  return (
+    <span className="provider-mark">
+      <CompanyMark company={company} />
+      {badge && (
+        <span
+          className={`provider-badge${accent ? ' provider-badge-accent' : ''}`}
+          style={accent ? { background: accent, color: accentForeground(accent) } : undefined}
+          aria-hidden="true"
+        >
+          {badge}
+        </span>
+      )}
+    </span>
   );
 }

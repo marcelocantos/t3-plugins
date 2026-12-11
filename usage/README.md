@@ -2,7 +2,8 @@
 
 Standalone usage daemon and T3 Code sidebar plugin.
 
-It continuously polls T3 Code's provider caches (`~/.t3/caches/*.json`) for Claude, Codex, Grok,
+It continuously polls T3 Code's provider caches (`~/.t3/caches/*.json`) for every provider instance of
+the Claude, Codex, Grok,
 Cursor, and Antigravity, records every new reading into a local SQLite history database
 (`~/.local/state/t3-usage/usage.sqlite`), and serves a pre-encoded snapshot, re-encoded when that
 data changes and once a minute as pace moves with the clock:
@@ -21,6 +22,19 @@ own CLI, `agy -p /usage`, every `--agy-interval` (default 5m; `0` disables) and 
 the same Gem 5h / Gem Wk / 3P 5h / 3P Wk windows. If T3 publishes Antigravity limits again, the
 cache wins and agy stays idle. `--agy` overrides the binary (default: `PATH`, then
 `~/.local/bin/agy`).
+
+## Provider instances
+
+Every cache whose `driver` is `claudeAgent`, `codex`, `grok`, `cursor` or `antigravity` is an
+instance to record, so a second account of a driver appears as soon as T3 writes its cache. A
+driver's default instance (instance id equal to the driver) keeps the provider id its history has
+always used (`claude`, `codex`, `grok`, `cursor`, `antigravity`); any other instance is stored under
+its T3 `instanceId`, so renaming it in T3 does not split its history. Windows are mapped by driver.
+
+Each served backend carries T3's presentation from the instance's latest cache: `display_name`,
+`driver`, `instance_id`, `accent_color`, and `badge`, the text T3 draws on the instance's icon
+(empty when T3 draws none; the meter never derives it). The panel picks the vendor mark from
+`driver` and draws the badge on its corner, filled with `accent_color` when set.
 
 ## Pace: one definition, computed here
 

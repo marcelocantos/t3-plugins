@@ -11,22 +11,64 @@ import (
 	"time"
 )
 
-// trackedCacheSource maps a T3 Code cache filename (under ~/.t3/caches) to our
-// canonical provider name.
-type trackedCacheSource struct {
-	File     string
-	Provider string
+// trackedDrivers maps each T3 Code provider driver whose limits the meter
+// records to its family: the provider id its default instance has always been
+// stored under, which also selects how its windows are mapped.
+var trackedDrivers = map[string]string{
+	"claudeAgent": "claude",
+	"codex":       "codex",
+	"grok":        "grok",
+	"cursor":      "cursor",
+	"antigravity": "antigravity",
 }
 
-var defaultCacheSources = []trackedCacheSource{
-	{File: "claudeAgent.json", Provider: "claude"},
-	{File: "codex.json", Provider: "codex"},
-	{File: "grok.json", Provider: "grok"},
-	{File: "cursor.json", Provider: "cursor"},
-	{File: "antigravity.json", Provider: "antigravity"},
+// InstanceMeta is how T3 Code presents one provider instance, read from the
+// instance's latest cache file.
+type InstanceMeta struct {
+	InstanceID  string
+	Driver      string
+	DisplayName string
+	AccentColor string
+	// Badge is the text T3 draws on the instance's icon; empty means no badge.
+	Badge string
+}
+
+// t3CacheIdentity is the instance identity and presentation every
+// ~/.t3/caches/<instanceId>.json carries.
+type t3CacheIdentity struct {
+	InstanceID  string `json:"instanceId"`
+	Driver      string `json:"driver"`
+	DisplayName string `json:"displayName"`
+	AccentColor string `json:"accentColor"`
+	Badge       string `json:"badge"`
+}
+
+// instanceProvider is the provider id an instance's readings are stored under.
+// A driver's default instance (instance id equal to the driver) keeps the id
+// its history has always used; any other instance is keyed by its T3 instance
+// id, which survives renames. ok is false for drivers the meter does not track.
+func instanceProvider(instanceID, driver string) (provider string, ok bool) {
+	family, ok := trackedDrivers[driver]
+	if !ok {
+		return "", false
+	}
+	if instanceID == "" || instanceID == driver {
+		return family, true
+	}
+	return instanceID, true
+}
+
+// familyOf is the window-mapping family of a cache: its driver's family, or
+// the provider id itself for caches that predate the driver field.
+func familyOf(provider, driver string) string {
+	if family, ok := trackedDrivers[driver]; ok {
+		return family
+	}
+	return provider
 }
 
 type t3CacheFile struct {
+	t3CacheIdentity
 	Status    string `json:"status"`
 	Installed *bool  `json:"installed"`
 	CheckedAt string `json:"checkedAt"`
@@ -107,7 +149,7 @@ func ParseT3Cache(provider string, raw []byte, fallbackNow time.Time) (StoredRea
 		return reading, nil
 	}
 
-	windows := mapT3Windows(provider, doc.UsageLimits.Windows)
+	windows := mapT3Windows(familyOf(provider, doc.Driver), doc.UsageLimits.Windows)
 	if len(windows) == 0 {
 		reading.Reason = "no usage windows published"
 		return reading, nil
@@ -118,9 +160,10 @@ func ParseT3Cache(provider string, raw []byte, fallbackNow time.Time) (StoredRea
 	return reading, nil
 }
 
-func mapT3Windows(provider string, in []t3UsageWindow) []StoredWindow {
+// mapT3Windows maps T3's windows by driver family (see trackedDrivers).
+func mapT3Windows(family string, in []t3UsageWindow) []StoredWindow {
 	var out []StoredWindow
-	switch provider {
+	switch family {
 	case "claude":
 		for _, w := range in {
 			if w.ID == "monthly_spend" {

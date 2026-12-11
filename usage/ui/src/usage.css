@@ -350,3 +350,22 @@ body {
 .usage-chart-plot { width: 100%; --plan-burn-line-width: 2px; }
 .usage-chart-plot .plan-burn-svg { height: clamp(140px, 26vh, 320px); }
 .usage-chart-plot .plan-burn-label { top: 4px; font-size: 12px; line-height: 16px; padding: 0 5px; }
+
+/* A provider instance's vendor mark with T3's instance badge on its corner. */
+.provider-mark { position: relative; display: inline-flex; flex: none; line-height: 0; }
+.provider-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  height: 11px;
+  min-width: 11px;
+  padding: 0 2px;
+  border-radius: 999px;
+  border: 1px solid var(--bg);
+  background: var(--surface-high);
+  color: var(--text-dim);
+  font: 600 7px/9px var(--sans);
+  text-align: center;
+  letter-spacing: -0.02em;
+  pointer-events: none;
+}

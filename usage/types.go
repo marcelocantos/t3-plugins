@@ -92,7 +92,16 @@ type PlanWindow struct {
 
 // PlanBackend is one provider entry in the served /api/plan-usage snapshot.
 type PlanBackend struct {
-	Provider      string `json:"provider"`
+	Provider string `json:"provider"`
+	// DisplayName, Driver, InstanceID and AccentColor are T3 Code's provider
+	// instance fields from its latest cache; Badge is the text T3 draws on the
+	// instance's icon, empty when it draws none. All are empty until the
+	// instance's cache has been read since the meter started.
+	DisplayName   string `json:"display_name"`
+	Driver        string `json:"driver"`
+	InstanceID    string `json:"instance_id"`
+	AccentColor   string `json:"accent_color"`
+	Badge         string `json:"badge"`
 	Status        string `json:"status"`
 	Reason        string `json:"reason"`
 	PlanType      string `json:"plan_type"`

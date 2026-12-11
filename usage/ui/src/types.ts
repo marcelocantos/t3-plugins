@@ -36,6 +36,13 @@ export type PlanWindow = {
 
 export type PlanBackend = {
   provider?: string;
+  // T3 Code's provider instance, from its latest cache. badge is the text T3
+  // draws on the instance's icon; empty means no badge.
+  display_name?: string;
+  driver?: string;
+  instance_id?: string;
+  accent_color?: string;
+  badge?: string;
   status?: string;
   reason?: string;
   stale?: boolean;
