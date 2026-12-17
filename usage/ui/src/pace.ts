@@ -15,8 +15,6 @@ export const CLASS_HOT = 'plan-hot';
 export const CLASS_UNDER = 'plan-under';
 export const CLASS_LOCKED = 'plan-locked';
 export const CLASS_EXHAUSTED = 'plan-exhausted';
-export const CLASS_OPEN = 'plan-open';
-export const OPEN_USED_PERCENT = 1;
 
 const SERVED_BAND: Record<string, string> = {
   hot: PACE_HOT,
@@ -40,14 +38,6 @@ export function paceClassForBand(band: string | null | undefined): string | null
   if (!served) return null;
   const pace = SERVED_BAND[served];
   return pace === undefined ? null : paceClassName(pace);
-}
-
-export function isRockBottomRemaining(remaining: number | null | undefined): boolean {
-  return typeof remaining === 'number' && Number.isFinite(remaining) && remaining <= 0;
-}
-
-export function isUntouchedUsage(used: number | null | undefined): boolean {
-  return typeof used === 'number' && Number.isFinite(used) && used < OPEN_USED_PERCENT;
 }
 
 // providerIsStale is the panel's last-known paint. stale_at is a deadline the
@@ -89,21 +79,16 @@ export function servedPacePercent(w: PlanWindow): number | null {
 }
 
 export function formatWindow(w: PlanWindow) {
-  const remaining = typeof w.remaining_percent === 'number' ? w.remaining_percent : null;
   const used = usedPercentOf(w);
   const pace = paceOfWindow(w);
   const paceClass = paceClassName(pace);
   const parts: string[] = [];
   if (paceClass) parts.push(paceClass);
-  if (isRockBottomRemaining(remaining)) {
-    parts.push(CLASS_EXHAUSTED);
-  } else if (isUntouchedUsage(used) && paceClass !== CLASS_UNDER && paceClass !== CLASS_LOCKED) {
-    parts.push(CLASS_OPEN);
-  }
+  if (w.state === 'exhausted') parts.push(CLASS_EXHAUSTED);
   return {
     pace,
     paceClass,
-    remainingPercent: remaining,
+    state: w.state ?? 'missing',
     usedPercent: used,
     pacePercent: servedPacePercent(w),
     className: parts.join(' '),

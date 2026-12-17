@@ -9,15 +9,6 @@ const MINUTES_SPAN_CUTOFF = 90;
 const DAYS_SPAN_CUTOFF_HOURS = 3 * HOURS_PER_DAY;
 const NARROW_NBSP = '\u202f';
 
-export function windowLabel(name: string, model?: string | null): string {
-  const m = String(model || '').trim();
-  if (m) return m;
-  const n = String(name || '').toLowerCase();
-  if (n === 'weekly') return 'week';
-  if (n === 'monthly') return 'month';
-  return n || 'window';
-}
-
 export function pct(v: number | null | undefined): string {
   return typeof v === 'number' ? `${Math.round(v)}%` : '—';
 }

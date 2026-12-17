@@ -53,25 +53,8 @@ const ICONS: Record<string, MarkIcon> = {
   },
 };
 
-const PROVIDER_COMPANY: Record<string, string> = {
-  claudeagent: 'anthropic',
-  claude: 'anthropic',
-  anthropic: 'anthropic',
-  bedrock: 'anthropic',
-  grok: 'xai',
-  xai: 'xai',
-  codex: 'openai',
-  openai: 'openai',
-  cursor: 'cursor',
-  antigravity: 'antigravity',
-};
-
-export function companyOfProvider(provider: string): string {
-  return PROVIDER_COMPANY[String(provider || '').toLowerCase()] || '';
-}
-
-export function CompanyMark(props: { provider?: string; company?: string }) {
-  const company = props.company || companyOfProvider(props.provider || '');
+export function CompanyMark(props: { company?: string }) {
+  const company = props.company || '';
   const icon = ICONS[company];
   if (!icon) return null;
   const colours = icon.light
@@ -106,8 +89,8 @@ const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 // badge T3 draws on that instance's icon: the served badge text on a circle
 // filled with the instance's accent colour, or a neutral circle without one.
 // The meter serves the badge; an empty badge draws no circle.
-export function ProviderMark(props: { driver?: string; provider?: string; badge?: string; accentColor?: string }) {
-  const company = companyOfProvider(props.driver || '') || companyOfProvider(props.provider || '');
+export function ProviderMark(props: { company?: string; badge?: string; accentColor?: string }) {
+  const company = props.company || '';
   const badge = (props.badge || '').trim();
   const accent = HEX_COLOR.test(props.accentColor || '') ? props.accentColor! : '';
   return (

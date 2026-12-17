@@ -566,7 +566,7 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 			}
 
 			limitSec := float64(sw.LimitWindow) / 1e9
-			planWindows = append(planWindows, PlanWindow{
+			servedWindow := PlanWindow{
 				Name:               wName,
 				Model:              sw.Model,
 				RemainingPercent:   sw.RemainingPercent,
@@ -581,7 +581,19 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 				GapPercent:         pace.Gap(sw),
 				PaceBasis:          pace.Basis,
 				PaceLine:           PaceLinePoints(sw, profile),
-			})
+			}
+			// Both percentages are always served when either is known, so no
+			// surface derives one from the other.
+			if servedWindow.UsedPercent == nil && servedWindow.RemainingPercent != nil {
+				used := math.Min(100, math.Max(0, 100-*servedWindow.RemainingPercent))
+				servedWindow.UsedPercent = &used
+			}
+			if servedWindow.RemainingPercent == nil && servedWindow.UsedPercent != nil {
+				rem := math.Min(100, math.Max(0, 100-*servedWindow.UsedPercent))
+				servedWindow.RemainingPercent = &rem
+			}
+			servedWindow.present()
+			planWindows = append(planWindows, servedWindow)
 		}
 
 		staleAtStr := ""
@@ -589,7 +601,7 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 			staleAtStr = staleAt.UTC().Format(time.RFC3339)
 		}
 		meta := s.instances[st.provider]
-		backends = append(backends, PlanBackend{
+		servedBackend := PlanBackend{
 			Provider:    st.provider,
 			DisplayName: meta.DisplayName,
 			Driver:      meta.Driver,
@@ -605,7 +617,9 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 			Stale:       st.status != "available",
 			StaleAt:     staleAtStr,
 			Windows:     planWindows,
-		})
+		}
+		servedBackend.present()
+		backends = append(backends, servedBackend)
 	}
 
 	atStr := "0001-01-01T00:00:00Z"

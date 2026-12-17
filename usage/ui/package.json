@@ -5,7 +5,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "vite build",
-    "check:pace": "bun scripts/check-single-pace.ts"
+    "check:pace": "bun scripts/check-single-pace.ts",
+    "test": "bun test src"
   },
   "dependencies": {
     "react": "^19.2.0",

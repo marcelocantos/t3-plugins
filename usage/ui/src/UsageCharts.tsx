@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { BurnChart } from './BurnChart';
-import { pct, rolloverCell, windowLabel } from './format';
+import { pct, rolloverCell } from './format';
 import { formatWindow, providerIsStale, readingWindow } from './pace';
 import { usedPercentOf, type PlanBackend } from './types';
 import { BackendMark, providerLabel } from './UsageDetails';
@@ -48,7 +48,7 @@ export function UsageCharts({ backends, disconnected, now }: { backends: PlanBac
           const readable = used !== null && reading.status !== 'unavailable';
           const band = typeof reading.band === 'string' ? reading.band : '';
           const gap = typeof win.gap_percent === 'number' && Number.isFinite(win.gap_percent) ? win.gap_percent : null;
-          const name = windowLabel(win.name || '', win.model);
+          const name = win.label || 'Usage';
           return (
             <section
               key={`${backend.provider}-${index}-${i}`}

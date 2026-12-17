@@ -88,6 +88,13 @@ type PlanWindow struct {
 	PaceBasis string `json:"pace_basis,omitempty"`
 	// PaceLine is the expected-used curve for the whole period.
 	PaceLine []PacePoint `json:"pace_line,omitempty"`
+	// State is exhausted, normal or missing (present.go). Surfaces never derive it.
+	State string `json:"state"`
+	// Label is the window's full label, ShortLabel its one-character label and
+	// Group the family it shares with a neighbouring window (present.go).
+	Label      string `json:"label"`
+	ShortLabel string `json:"short_label"`
+	Group      string `json:"group,omitempty"`
 }
 
 // PlanBackend is one provider entry in the served /api/plan-usage snapshot.
@@ -111,8 +118,11 @@ type PlanBackend struct {
 	NextAttemptAt string `json:"next_attempt_at"`
 	// Stale is true only when Status is not "available". Time passing and a
 	// window reset do not change it; clients compare StaleAt with their clock.
-	Stale   bool         `json:"stale"`
-	StaleAt string       `json:"stale_at"`
+	Stale   bool   `json:"stale"`
+	StaleAt string `json:"stale_at"`
+	// Label is the provider's name and Company the vendor of its mark (present.go).
+	Label   string       `json:"label"`
+	Company string       `json:"company"`
 	Windows []PlanWindow `json:"windows"`
 }
 

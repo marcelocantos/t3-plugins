@@ -12,7 +12,7 @@ build: ui
 	@if [ "$$(uname)" = Darwin ]; then ../scripts/sign.sh com.marcelocantos.t3-usage bin/t3-usage; fi
 
 test: ui
-	cd ui && bun run check:pace
+	cd ui && bun run check:pace && bun run test
 	GOWORK=off go test -race -v ./...
 
 install: build

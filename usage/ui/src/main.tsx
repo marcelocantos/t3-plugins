@@ -3,9 +3,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { formatWindow, providerIsStale, readingWindow } from './pace';
-import { gaugeFillPercent, usedPercentOf, type PlanBackend, type PlanSnapshot, type PlanWindow } from './types';
+import { providerIsStale } from './pace';
+import type { PlanBackend, PlanSnapshot } from './types';
 import { UsageCharts } from './UsageCharts';
+import { UsageWindow } from './UsageWindow';
 import { BackendMark, providerLabel, UsageDetails } from './UsageDetails';
 import './usage.css';
 
@@ -19,43 +20,8 @@ const DETAILS_ROW_HEIGHT = 36;
 const DETAILS_NOTE_HEIGHT = 24;
 const DETAILS_HEADER_HEIGHT = 64;
 
-const windowNames: Record<string, string> = {
-  session: 'Session',
-  weekly: 'Week',
-  monthly: 'Month',
-  api: 'API',
-};
-
-function UsageWindow({ window: win, stale }: { window: PlanWindow; stale: boolean }) {
-  const used = usedPercentOf(win);
-  const readable = used !== null && win.status !== 'unavailable';
-  const paint = formatWindow(readingWindow(win, stale));
-  const label = win.model || windowNames[win.name || ''] || win.name || 'Usage';
-  const pace = paint.pacePercent;
-  return (
-    <div className={`plan-win ${readable ? paint.className : 'plan-nodata'} ${readable && !paint.pace ? 'plan-no-band' : ''}`}>
-      <div className="plan-track" title={readable && !paint.pace ? 'No usage band supplied' : undefined}>
-        <div
-          className="plan-bar"
-          role={readable ? 'meter' : undefined}
-          aria-label={`${label} usage`}
-          aria-valuemin={readable ? 0 : undefined}
-          aria-valuemax={readable ? 100 : undefined}
-          aria-valuenow={readable ? used! : undefined}
-        >
-          {readable && <span className="plan-bar-fill" style={{ width: `${gaugeFillPercent(win)}%` }} />}
-        </div>
-        {pace !== null && (
-          <span className="plan-tri" style={{ left: `${pace}%` }} title="On pace: the meter's expected usage by now" />
-        )}
-      </div>
-      <span className="usage-window-label" title={label}>{label}</span>
-    </div>
-  );
-}
-
 function Provider({ backend, disconnected, now }: { backend: PlanBackend; disconnected: boolean; now: number }) {
-  const label = providerLabel(backend, 'Unknown provider');
+  const label = providerLabel(backend);
   const windows = Array.isArray(backend.windows) ? backend.windows : [];
   const stale = providerIsStale(backend, disconnected, now);
   return (

@@ -3,30 +3,19 @@
 
 import { BurnChart } from './BurnChart';
 import { ProviderMark } from './companyMark';
-import { humanDuration, pct, rolloverCell, windowLabel } from './format';
+import { humanDuration, pct, rolloverCell } from './format';
 import { formatWindow, providerIsStale, readingWindow } from './pace';
 import { usedPercentOf, type PlanBackend } from './types';
 
-export const providerNames: Record<string, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  grok: 'Grok',
-  cursor: 'Cursor',
-  antigravity: 'Antigravity',
-};
-
-// The provider's name as T3 shows it, falling back for a backend whose cache
-// the meter has not read since it started.
+// The provider's name, as the meter serves it.
 export function providerLabel(backend: PlanBackend, fallback = 'Provider'): string {
-  const provider = backend.provider || '';
-  return backend.display_name || providerNames[provider] || provider || fallback;
+  return backend.label || fallback;
 }
 
 export function BackendMark({ backend }: { backend: PlanBackend }) {
   return (
     <ProviderMark
-      driver={backend.driver}
-      provider={backend.provider}
+      company={backend.company}
       badge={backend.badge}
       accentColor={backend.accent_color}
     />
@@ -64,7 +53,7 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
                         <span className="usage-sr-only">{label}</span>
                       </th>
                     )}
-                    <th scope="row">{win ? windowLabel(win.name || '', win.model) : '—'}</th>
+                    <th scope="row">{win ? win.label || '—' : '—'}</th>
                     <td className={`plan-avail ${paint}`}>
                       {readable ? pct(usedPercentOf(reading)) : '—'}
                       {stale && readable && <span className="usage-detail-state">last known</span>}

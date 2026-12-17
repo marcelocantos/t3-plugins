@@ -32,6 +32,13 @@ export type PlanWindow = {
   gap_percent?: number | null;
   pace_basis?: string | null;
   pace_line?: PacePoint[] | null;
+  // Presentation is decided by the meter (usage/present.go), never here. state is
+  // exhausted, normal or missing; label is the window's name, short_label its
+  // one-character form, group the family it shares with a neighbour.
+  state?: 'exhausted' | 'normal' | 'missing';
+  label?: string;
+  short_label?: string;
+  group?: string;
 };
 
 export type PlanBackend = {
@@ -43,6 +50,9 @@ export type PlanBackend = {
   instance_id?: string;
   accent_color?: string;
   badge?: string;
+  // The provider's name and the company of its mark, both served.
+  label?: string;
+  company?: string;
   status?: string;
   reason?: string;
   stale?: boolean;
@@ -63,22 +73,8 @@ export type PlanSnapshot = {
   backends?: PlanBackend[];
 };
 
-export function usedPercentOf(w: {
-  used_percent?: number | null;
-  remaining_percent?: number | null;
-}): number | null {
+// The meter serves used_percent whenever it knows either percentage.
+export function usedPercentOf(w: { used_percent?: number | null }): number | null {
   const used = w.used_percent;
-  if (typeof used === 'number' && Number.isFinite(used)) return Math.min(100, Math.max(0, used));
-  const rem = w.remaining_percent;
-  if (typeof rem === 'number' && Number.isFinite(rem)) return Math.min(100, Math.max(0, 100 - rem));
-  return null;
-}
-
-export function gaugeFillPercent(w: {
-  used_percent?: number | null;
-  remaining_percent?: number | null;
-}): number {
-  const rem = w.remaining_percent;
-  if (typeof rem === 'number' && Number.isFinite(rem) && rem <= 0) return 0;
-  return usedPercentOf(w) ?? 0;
+  return typeof used === 'number' && Number.isFinite(used) ? Math.min(100, Math.max(0, used)) : null;
 }

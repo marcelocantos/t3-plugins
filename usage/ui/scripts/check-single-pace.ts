@@ -14,6 +14,7 @@ const forbidden: [RegExp, string][] = [
   [/burn_profile/, 'reads the burn profile'],
   [/getUTCDay|getDay\(/, 'does weekday arithmetic'],
   [/remainingTimePercent/, 'derives pace from elapsed time'],
+  [/PROVIDER_COMPANY|providerNames|windowNames|OPEN_USED_PERCENT|isUntouchedUsage|isRockBottomRemaining/, 'keeps its own presentation table or threshold (the meter serves state, label and company)'],
 ];
 
 const root = process.argv[2] ?? join(import.meta.dir, '..', 'src');
@@ -22,7 +23,7 @@ const walk = (dir: string) => {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) walk(path);
-    else if (/\.(ts|tsx)$/.test(name)) files.push(path);
+    else if (/\.(ts|tsx)$/.test(name) && !/\.test\./.test(name)) files.push(path);
   }
 };
 walk(root);

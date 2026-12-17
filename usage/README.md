@@ -69,6 +69,16 @@ Each served window carries, in addition to the existing fields:
 expected value. After a window's reset passes, it keeps the band of its last reading until a
 reading opens the new period. The fields are additive; existing clients ignore them.
 
+## Presentation: one definition, served
+
+The meter also decides how a window and a provider are presented, in `present.go`: each
+window carries `state` (`exhausted`, `normal`, `missing`), `label`, `short_label` and
+`group`; each provider carries `label` and `company`; `used_percent` and
+`remaining_percent` are both served whenever either is known. Surfaces draw these and keep no
+name tables or thresholds. How each state looks, and the minimum fill, is in
+[usage-states.md](usage-states.md). `testdata/pace-contract.json` is the served contract
+the surfaces' tests draw (`UPDATE_CONTRACT=1 go test -run TestPaceContractFixture`).
+
 ## Snapshot
 
 `GET /api/plan-usage` and the panel's `api/snapshot` write one JSON buffer. A request does not
