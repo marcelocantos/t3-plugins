@@ -102,7 +102,8 @@ func contractSnapshot() PlanSnapshot {
 	}
 	missing := PlanWindow{Name: "weekly", Model: "Gone"}
 	missing.present()
-	fresh := PlanBackend{Provider: "claude", Status: "available", Windows: []PlanWindow{
+	asOf := now.Add(-time.Minute).Format(time.RFC3339)
+	fresh := PlanBackend{Provider: "claude", Status: "available", FetchedAt: asOf, SuccessAt: asOf, StaleAt: now.Add(14 * time.Minute).Format(time.RFC3339), Windows: []PlanWindow{
 		build("weekly", "", 60, profile),
 		build("weekly_model", "Fable", 100, profile),
 		build("weekly", "Opus", 0, profile),
@@ -111,7 +112,7 @@ func contractSnapshot() PlanSnapshot {
 		missing,
 	}}
 	fresh.present()
-	stale := PlanBackend{Provider: "codex", Status: "unavailable", Reason: "token expired", Stale: true, Windows: []PlanWindow{build("weekly", "", 40, profile)}}
+	stale := PlanBackend{Provider: "codex", Status: "unavailable", Reason: "token expired", Stale: true, FetchedAt: now.Add(-3 * time.Hour).Format(time.RFC3339), Windows: []PlanWindow{build("weekly", "", 40, profile)}}
 	stale.present()
 	return PlanSnapshot{ComputedAt: now.Format(time.RFC3339Nano), Backends: []PlanBackend{fresh, stale}}
 }
