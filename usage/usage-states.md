@@ -24,7 +24,7 @@ test that draws it.
 |---|---|---|---|---|
 | normal | from the bottom (or left) up to `used_percent`, in the band's colour, never shorter than the minimum below | none | at `pace_percent` | the true `used_percent` |
 | exhausted | none: the bar is empty | 1 px inset red | at `pace_percent` | 0% left; `used_percent` stays true |
-| stale | the last known reading, drawn grey | none | not drawn | the last known figure, with its age |
+| stale | the last known reading, dimmed (the pad draws it grey, the panel hatches it, the widget keeps the band colour and says "last known") | none | not drawn | the last known figure, with its age |
 | missing | none | dashed grey (hatched where the surface cannot dash) | not drawn | none (an em dash) |
 
 A stale provider shows the stale look for each of its windows, whatever their state.
@@ -50,3 +50,6 @@ stale draws the last known fill.
 - Exhausted keeps its marker (all three agreed).
 - The green "open" outline for a window with under 1% used is withdrawn (owner:
   "just always show the little green divot").
+- Stale keeps three treatments as built (grey, hatched, band colour with a caption). The
+  owner has ruled on the widget's own before (2026-10, a retained reading keeps its
+  measured palette); one treatment for all three is a one-sentence call.
