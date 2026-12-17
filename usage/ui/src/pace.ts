@@ -1,7 +1,7 @@
 // Copyright 2026 Marcelo Cantos
 // SPDX-License-Identifier: Apache-2.0
 
-import { usedPercentOf, type PlanHistoryPoint, type PlanWindow } from './types';
+import { usedPercentOf, type PlanWindow } from './types';
 
 export const PACE_OK = 'ok';
 export const PACE_AHEAD = 'ahead';
@@ -40,29 +40,18 @@ export function paceClassForBand(band: string | null | undefined): string | null
   return pace === undefined ? null : paceClassName(pace);
 }
 
-// providerIsStale is the panel's last-known paint. stale_at is a deadline the
-// panel compares with its own clock; the served blob does not move as time passes.
+// providerIsStale is the one stale rule (usage-states.md): the meter's served
+// stale flag, a lost meter, or the served stale_at deadline reached by the
+// panel's own clock (the served blob does not move as time passes).
 export function providerIsStale(
-  backend: { status?: string; stale?: boolean; stale_at?: string },
+  backend: { stale?: boolean; stale_at?: string },
   disconnected: boolean,
   now: number,
 ): boolean {
-  if (disconnected || backend.status !== 'available' || backend.stale) return true;
+  if (disconnected || backend.stale) return true;
   if (!backend.stale_at) return false;
   const deadline = Date.parse(backend.stale_at);
   return Number.isFinite(deadline) && now >= deadline;
-}
-
-export function readingWindow(w: PlanWindow, stale: boolean): PlanWindow {
-  if (!stale || w.band) return w;
-  let latest: PlanHistoryPoint | undefined;
-  for (const point of Array.isArray(w.history) ? w.history : []) {
-    if (!point || !Number.isFinite(Date.parse(point.at))) continue;
-    if (!latest || Date.parse(point.at) > Date.parse(latest.at)) latest = point;
-  }
-  return latest && latest.remaining_percent === w.remaining_percent && paceClassForBand(latest.band) !== null
-    ? { ...w, band: latest.band }
-    : w;
 }
 
 export function paceOfWindow(w: PlanWindow): string {

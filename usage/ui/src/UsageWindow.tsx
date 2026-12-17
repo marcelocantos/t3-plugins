@@ -1,14 +1,14 @@
 // Copyright 2026 Marcelo Cantos
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatWindow, readingWindow } from './pace';
+import { formatWindow } from './pace';
 import type { PlanWindow } from './types';
 
 // One bar. Every look comes from the meter's served state, label and pace_percent;
 // docs/usage-states.md specifies each state's drawing. A stale reading is the last
-// known one: drawn without its outline and without a marker.
+// known one: its band colour at half strength, no outline, no marker.
 export function UsageWindow({ window: win, stale }: { window: PlanWindow; stale: boolean }) {
-  const paint = formatWindow(readingWindow(win, stale));
+  const paint = formatWindow(win);
   const used = paint.usedPercent;
   const readable = paint.state !== 'missing' && used !== null && win.status !== 'unavailable';
   const label = win.label || 'Usage';

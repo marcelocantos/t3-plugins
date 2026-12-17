@@ -3,7 +3,7 @@
 
 import { BurnChart } from './BurnChart';
 import { pct, rolloverCell } from './format';
-import { formatWindow, providerIsStale, readingWindow } from './pace';
+import { formatWindow, providerIsStale } from './pace';
 import { usedPercentOf, type PlanBackend } from './types';
 import { BackendMark, providerLabel } from './UsageDetails';
 
@@ -42,11 +42,10 @@ export function UsageCharts({ backends, disconnected, now }: { backends: PlanBac
           );
         }
         return windows.map((win, i) => {
-          const reading = readingWindow(win, stale);
-          const paint = formatWindow(reading);
-          const used = usedPercentOf(reading);
-          const readable = used !== null && reading.status !== 'unavailable';
-          const band = typeof reading.band === 'string' ? reading.band : '';
+          const paint = formatWindow(win);
+          const used = usedPercentOf(win);
+          const readable = used !== null && win.status !== 'unavailable';
+          const band = typeof win.band === 'string' ? win.band : '';
           const gap = typeof win.gap_percent === 'number' && Number.isFinite(win.gap_percent) ? win.gap_percent : null;
           const name = win.label || 'Usage';
           return (
@@ -71,7 +70,7 @@ export function UsageCharts({ backends, disconnected, now }: { backends: PlanBac
                 {stale && <span className="usage-chart-meta">last known{backend.reason ? ` · ${backend.reason}` : ''}</span>}
               </header>
               <div className={`plan-burn usage-chart-plot ${paint.className}`}>
-                {readable ? <BurnChart window={reading} /> : <span className="usage-note">No reading</span>}
+                {readable ? <BurnChart window={win} /> : <span className="usage-note">No reading</span>}
               </div>
             </section>
           );

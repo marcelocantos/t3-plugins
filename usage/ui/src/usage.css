@@ -151,9 +151,8 @@ body {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent);
 }
 #plan-ticker .plan-group.plan-stale .plan-icon { opacity: 0.7; }
-#plan-ticker .plan-group.plan-stale .plan-bar-fill {
-  background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--bg) 3px 4px);
-}
+/* Stale: the last known reading in its band colour at half strength (usage-states.md). */
+#plan-ticker .plan-group.plan-stale .plan-bar-fill { opacity: 0.5; }
 #plan-ticker .plan-win.plan-no-band .plan-bar-fill { background: transparent; }
 #plan-ticker .plan-group.plan-stale .plan-bar { box-shadow: none; }
 

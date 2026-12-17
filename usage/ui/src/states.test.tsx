@@ -7,6 +7,7 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import contract from '../../testdata/pace-contract.json';
+import { providerIsStale } from './pace';
 import { UsageWindow } from './UsageWindow';
 import type { PlanSnapshot, PlanWindow } from './types';
 
@@ -60,4 +61,26 @@ test('stale: last known reading without a marker', () => {
   const markup = html(byLabel('Week'), true);
   expect(markup).toContain('plan-bar-fill');
   expect(markup).not.toContain('plan-tri');
+});
+
+test('stale: keeps the served band colour, no marker, no outline', () => {
+  const stale = snapshot.backends![1];
+  expect(stale.stale).toBe(true);
+  const w = stale.windows![0];
+  expect(w.band).toBeTruthy();
+  const markup = html(w, true);
+  expect(markup).toContain('plan-bar-fill');
+  expect(markup).not.toContain('plan-no-band');
+  expect(markup).not.toContain('plan-tri');
+  expect(markup).not.toContain('plan-exhausted');
+});
+
+test('the stale rule is the served flag, the served deadline and a lost meter', () => {
+  const at = Date.parse(snapshot.computed_at!);
+  const [live, dead] = snapshot.backends!;
+  expect(providerIsStale(live, false, at)).toBe(false);
+  expect(providerIsStale(live, true, at)).toBe(true);
+  expect(providerIsStale(live, false, Date.parse(live.stale_at!))).toBe(true);
+  expect(providerIsStale(live, false, at + 20 * 60_000)).toBe(true);
+  expect(providerIsStale(dead, false, at)).toBe(true);
 });

@@ -11,10 +11,10 @@ test that draws it.
 | Field | Where | Meaning |
 |---|---|---|
 | `state` | window | `exhausted` (nothing left), `normal` (any reading with something left, 0% included) or `missing` (no usable reading) |
-| `stale`, `stale_at` | provider | the reading is not current: the provider's status is not `available`, or the deadline has passed by the surface's own clock |
+| `stale`, `stale_at` | provider | the reading is not current. One rule on every surface: stale when `stale` is true, or when `stale_at` is set and the surface's clock has reached it, or when the surface has lost the meter (a feed problem or a pending replica). `stale` already means the provider is not `available`; no surface reads `status` for it, and none has an age limit of its own |
 | `used_percent`, `remaining_percent` | window | always both, when either is known |
 | `pace_percent`, `pace_basis` | window | where the marker sits: the history-derived expected used percent (`profile`), or elapsed time when the meter has no usable history for the window (`elapsed`, never silent: the value is labelled) |
-| `band` | window | the colour of the fill (`ok` green, `ahead` amber, `hot` red, `under` blue, `locked` purple) |
+| `band` | window | the colour of the fill (`ok` green, `ahead` amber, `hot` red, `under` blue, `locked` purple). For an unavailable provider it is the band the last reading had when it was taken, so a stale bar keeps its colour and no surface digs it out of history |
 | `label`, `short_label`, `group` | window | the window's name, its one-character form for narrow surfaces, and the family it shares with a neighbour (`Gem` for `Gem 5h` and `Gem Wk`) |
 | `label`, `company` | provider | the provider's name and the vendor whose mark is drawn |
 
@@ -24,10 +24,14 @@ test that draws it.
 |---|---|---|---|---|
 | normal | from the bottom (or left) up to `used_percent`, in the band's colour, never shorter than the minimum below | none | at `pace_percent` | the true `used_percent` |
 | exhausted | none: the bar is empty | 1 px inset red | at `pace_percent` | 0% left; `used_percent` stays true |
-| stale | the last known reading, dimmed (the pad draws it grey, the panel hatches it, the widget keeps the band colour and says "last known") | none | not drawn | the last known figure, with its age |
+| stale | the last known reading in its band colour, dimmed to half strength | none | not drawn | the last known figure, with "last known" and its age wherever the surface shows text |
 | missing | none | dashed grey (hatched where the surface cannot dash) | not drawn | none (an em dash) |
 
-A stale provider shows the stale look for each of its windows, whatever their state.
+A stale provider shows the stale look for each of its windows, whatever their state
+(an exhausted window stays empty, with no outline). Stale differs from missing in
+exactly one way a glance can catch: stale has a dimmed fill, missing has none and is
+dashed. Dimmed means the fill is drawn at 50% opacity; nothing else about the bar
+changes.
 
 ## A reading always shows
 
@@ -50,6 +54,8 @@ stale draws the last known fill.
 - Exhausted keeps its marker (all three agreed).
 - The green "open" outline for a window with under 1% used is withdrawn (owner:
   "just always show the little green divot").
-- Stale keeps three treatments as built (grey, hatched, band colour with a caption). The
-  owner has ruled on the widget's own before (2026-10, a retained reading keeps its
-  measured palette); one treatment for all three is a one-sentence call.
+- Stale has one look on every surface (2026-12-17, the Overseer's choice; one sentence
+  from the owner changes it): the last known reading in its band colour, dimmed, with
+  "last known" and its age where text is shown, and no marker. This keeps the owner's
+  earlier ruling for the widget (2026-10, a retained reading keeps its measured
+  palette). The pad used to draw stale grey and the panel hatched it.

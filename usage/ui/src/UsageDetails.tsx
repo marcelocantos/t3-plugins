@@ -4,7 +4,7 @@
 import { BurnChart } from './BurnChart';
 import { ProviderMark } from './companyMark';
 import { humanDuration, pct, rolloverCell } from './format';
-import { formatWindow, providerIsStale, readingWindow } from './pace';
+import { formatWindow, providerIsStale } from './pace';
 import { usedPercentOf, type PlanBackend } from './types';
 
 // The provider's name, as the meter serves it.
@@ -42,9 +42,8 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
           return (
             <tbody key={`${backend.provider}-${index}`} aria-label={label}>
               {windows.map((win, i) => {
-                const reading = win && readingWindow(win, stale);
-                const paint = reading ? formatWindow(reading).className : '';
-                const readable = reading && usedPercentOf(reading) !== null && reading.status !== 'unavailable';
+                const paint = win ? formatWindow(win).className : '';
+                const readable = win && usedPercentOf(win) !== null && win.status !== 'unavailable';
                 return (
                   <tr key={i} data-provider={backend.provider} className={stale ? 'usage-detail-stale' : ''}>
                     {i === 0 && (
@@ -55,12 +54,12 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
                     )}
                     <th scope="row">{win ? win.label || '—' : '—'}</th>
                     <td className={`plan-avail ${paint}`}>
-                      {readable ? pct(usedPercentOf(reading)) : '—'}
+                      {readable ? pct(usedPercentOf(win)) : '—'}
                       {stale && readable && <span className="usage-detail-state">last known</span>}
                     </td>
                     <td className="usage-detail-rollover">{win ? rolloverCell(win.resets_at, now) : '—'}</td>
                     <td className={`plan-burn ${paint}`}>
-                      {readable ? <BurnChart window={reading} /> : <span className="usage-note">No reading</span>}
+                      {readable ? <BurnChart window={win} /> : <span className="usage-note">No reading</span>}
                     </td>
                   </tr>
                 );

@@ -112,7 +112,7 @@ func contractSnapshot() PlanSnapshot {
 		missing,
 	}}
 	fresh.present()
-	stale := PlanBackend{Provider: "codex", Status: "unavailable", Reason: "token expired", Stale: true, FetchedAt: now.Add(-3 * time.Hour).Format(time.RFC3339), Windows: []PlanWindow{build("weekly", "", 40, profile)}}
+	stale := PlanBackend{Provider: "codex", Status: "unavailable", Reason: "token expired", Stale: true, FetchedAt: now.Add(-3 * time.Hour).Format(time.RFC3339), SuccessAt: now.Add(-3 * time.Hour).Format(time.RFC3339), StaleAt: now.Add(-165 * time.Minute).Format(time.RFC3339), Windows: []PlanWindow{build("weekly", "", 40, profile)}}
 	stale.present()
 	return PlanSnapshot{ComputedAt: now.Format(time.RFC3339Nano), Backends: []PlanBackend{fresh, stale}}
 }
@@ -182,5 +182,51 @@ func TestServedSnapshotCarriesPresentation(t *testing.T) {
 	w := b.Windows[0]
 	if b.Label != "Claude" || b.Company != "anthropic" || w.Label != "Week" || w.State != StateNormal {
 		t.Errorf("served %q %q %q %q, want Claude anthropic Week normal", b.Label, b.Company, w.Label, w.State)
+	}
+}
+
+// A backend that stops answering keeps its last reading, and that reading is
+// drawn in the band it had when it was taken: the same colour, dimmed, on
+// every surface (usage-states.md). Time passing without a reading does not
+// move the band, and no surface needs a fallback of its own to colour it.
+func TestStaleBackendServesTheBandOfItsLastReading(t *testing.T) {
+	path := t.TempDir() + "/usage.sqlite"
+	t0 := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	clockAt := t0.Add(time.Hour)
+	s, err := OpenStoreWithClock(path, func() time.Time { return clockAt })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.RecordReading(availableReading("claude", t0, t0.Add(9*24*time.Hour), 22)); err != nil {
+		t.Fatal(err)
+	}
+	served := func() PlanBackend {
+		var snap PlanSnapshot
+		if err := json.Unmarshal(s.ServedSnapshot(), &snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap.Backends[0]
+	}
+	fresh := served().Windows[0].Band
+	if fresh == "" {
+		t.Fatal("an available window has no band")
+	}
+	if _, err := s.RecordReading(StoredReading{Provider: "claude", Status: "unavailable", Reason: "signed out", ObservedAt: t0.Add(time.Hour), AttemptedAt: t0.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Duration{time.Hour, 30 * time.Hour} {
+		clockAt = t0.Add(at)
+		b := served()
+		if !b.Stale {
+			t.Fatalf("at +%v the backend is not stale", at)
+		}
+		w := b.Windows[0]
+		if w.Band != fresh {
+			t.Errorf("at +%v a stale window serves band %q, want its last reading's %q", at, w.Band, fresh)
+		}
+		if w.State != StateNormal {
+			t.Errorf("at +%v a stale reading serves state %q, want normal", at, w.State)
+		}
 	}
 }

@@ -540,19 +540,26 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 			// next reading opens the new period.
 			profile := s.profileFor(st.provider, sw)
 			pace := ClassifyWindow(sw, now, th, profile)
-			band := ""
-			var pressure *float64
-			if st.status == "available" {
-				b, p := pace.Band, pace.Pressure
-				if sw.ResetsAt != nil && !now.Before(*sw.ResetsAt) {
-					b, p = sw.Band, sw.Pressure
+			b, p := pace.Band, pace.Pressure
+			if st.status != "available" {
+				// An unavailable backend keeps the band of its last reading,
+				// judged when that reading was taken, so a stale bar is drawn
+				// in the colour it last had (usage-states.md) and does not
+				// drift as the clock moves on without a new reading.
+				if hasSuccess != nil || successTime.IsZero() {
+					b, p = "", nil
+				} else {
+					last := ClassifyWindow(sw, successTime, th, profile)
+					b, p = last.Band, last.Pressure
 				}
-				if wName == "session" && (b == PlanBandUnder || b == PlanBandLocked) {
-					b = PlanBandOK
-				}
-				band = string(b)
-				pressure = p
+			} else if sw.ResetsAt != nil && !now.Before(*sw.ResetsAt) {
+				b, p = sw.Band, sw.Pressure
 			}
+			if wName == "session" && (b == PlanBandUnder || b == PlanBandLocked) {
+				b = PlanBandOK
+			}
+			band := string(b)
+			pressure := p
 
 			key := histKey{name: wName, model: sw.Model, period: period}
 			series := downsampleHistory(histByKey[key], maxHistoryPoints)

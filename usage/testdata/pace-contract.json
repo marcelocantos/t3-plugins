@@ -136,11 +136,11 @@
       "reason": "token expired",
       "plan_type": "",
       "fetched_at": "2026-12-19T09:00:00Z",
-      "success_at": "",
+      "success_at": "2026-12-19T09:00:00Z",
       "attempted_at": "",
       "next_attempt_at": "",
       "stale": true,
-      "stale_at": "",
+      "stale_at": "2026-12-19T09:15:00Z",
       "label": "Codex",
       "company": "openai",
       "windows": [
