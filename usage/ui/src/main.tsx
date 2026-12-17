@@ -163,7 +163,8 @@ function App() {
     };
   }, []);
 
-  const backends = (snapshot?.backends || []).filter((backend) => backend.provider?.toLowerCase() !== 'bedrock');
+  // The meter leaves out any provider the owner does not use; the panel draws what it serves.
+  const backends = snapshot?.backends || [];
 
   const closeDetails = () => {
     bridge.current?.postMessage({ type: 'surface.close', surfaceId: surfaceId.current || 'usage-details' });
