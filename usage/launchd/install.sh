@@ -91,14 +91,18 @@ restore() {
       rm -f "$PLIST_DEST" || restored=0
     fi
   fi
-  if [[ "$restored" = 1 ]]; then
-    if { [[ "$PLIST_REPLACING" = 0 && "$RESTART_ATTEMPTED" = 0 ]] && loaded && answers 1; } ||
-      { start && answers 20; }; then
-      echo "Rolled back to $PREV_PATH; $LABEL answers again at $HEALTH_URL." >&2
-      return 0
-    fi
+  if [[ "$restored" = 1 ]] &&
+    { [[ "$PLIST_REPLACING" = 1 || "$RESTART_ATTEMPTED" = 1 ]] || ! loaded || ! answers 1; }; then
+    # start reports its errors. A refused restart can leave the meter answering.
+    start || :
   fi
-  echo "Rollback could not recover $LABEL at $HEALTH_URL." >&2
+  if ! answers 20; then
+    echo "Rollback could not recover $LABEL at $HEALTH_URL." >&2
+  elif [[ "$restored" = 1 ]]; then
+    echo "Rolled back to $PREV_PATH; $LABEL answers again at $HEALTH_URL." >&2
+  else
+    echo "$LABEL answers at $HEALTH_URL. Rollback was incomplete." >&2
+  fi
 }
 
 finish() {

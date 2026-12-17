@@ -32,6 +32,7 @@ bootstrap)
   cp "$T3_USAGE_BIN" "$STUB/running" ;;
 kickstart)
   [ -f "$STUB/loaded" ] || { echo "Could not find service" >&2; exit 113; }
+  if [ -f "$STUB/fail-kickstart" ]; then echo "Kickstart failed: Operation not permitted" >&2; exit 1; fi
   cp "$T3_USAGE_BIN" "$STUB/running" ;;
 esac
 `
@@ -170,6 +171,49 @@ func TestInstallRestoresWhenTheNewMeterDoesNotAnswer(t *testing.T) {
 	}
 }
 
+func TestInstallReportsRecoveryWhenKickstartIsRefusedButPreviousMeterAnswers(t *testing.T) {
+	r := newInstall(t, "bad", "good-old", true)
+	r.renderPlist(t)
+	old := readInstallFile(t, r.plist())
+	r.write(t, filepath.Join(r.stub, "fail-kickstart"), "")
+
+	code, stderr := r.install(t)
+	if code == 0 || !strings.Contains(stderr, "Kickstart failed: Operation not permitted") {
+		t.Errorf("want the kickstart error on stderr and a nonzero exit, got %d: %s", code, stderr)
+	}
+	r.checkRollback(t, old, stderr)
+}
+
+func TestInstallReportsNoRecoveryWhenKickstartIsRefusedAndMeterIsSilent(t *testing.T) {
+	r := newInstall(t, "bad", "good-old", true)
+	r.renderPlist(t)
+	r.write(t, filepath.Join(r.stub, "running"), "unresponsive")
+	r.write(t, filepath.Join(r.stub, "fail-kickstart"), "")
+
+	code, stderr := r.install(t)
+	if code == 0 || !strings.Contains(stderr, "could not recover") || strings.Contains(stderr, "answers again") {
+		t.Errorf("want stderr to report the silent meter and a nonzero exit, got %d: %s", code, stderr)
+	}
+}
+
+func TestInstallReportsHealthWhenThePreviousBinaryCannotBeRestored(t *testing.T) {
+	r := newInstall(t, "bad", "good-old", true)
+	r.renderPlist(t)
+	r.write(t, filepath.Join(r.stub, "fail-kickstart"), "")
+	if err := os.Remove(r.bin + ".prev"); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stderr := r.install(t)
+	if code == 0 || !strings.Contains(stderr, "to restore") {
+		t.Errorf("want the missing backup error and a nonzero exit, got %d: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "answers at") || !strings.Contains(stderr, "Rollback was incomplete") ||
+		strings.Contains(stderr, "could not recover") || strings.Contains(stderr, "Rolled back to") {
+		t.Errorf("want stderr to report the answering meter and the incomplete rollback: %s", stderr)
+	}
+}
+
 // The plist changed, so the install goes through bootout and bootstrap, and
 // bootstrap fails: the job is left unloaded. The previous binary must still be
 // restored, the bootstrap error must be said aloud, and the exit must be nonzero.
@@ -185,6 +229,9 @@ func TestInstallRestoresWhenBootstrapFails(t *testing.T) {
 	}
 	if !strings.Contains(out, "Input/output error") {
 		t.Fatalf("the bootstrap error was swallowed: %s", out)
+	}
+	if !strings.Contains(out, "could not recover") {
+		t.Errorf("stderr does not report the silent meter: %s", out)
 	}
 	if _, err := os.Stat(r.plist()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("rollback left a new plist where none existed, stat error = %v", err)
@@ -247,7 +294,7 @@ func (r *installRun) checkRollback(t *testing.T, oldPlist, stderr string) {
 	if got := readInstallFile(t, r.plist()); got != oldPlist {
 		t.Error("rollback did not restore the exact previous plist bytes")
 	}
-	if !strings.Contains(stderr, "answers again") {
+	if !strings.Contains(stderr, "answers again") || strings.Contains(stderr, "could not recover") {
 		t.Errorf("stderr does not say the rollback worked: %s", stderr)
 	}
 	if !r.has("loaded") || !r.has("running") {
