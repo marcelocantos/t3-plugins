@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,25 +11,31 @@ import (
 )
 
 // The install script's one promise: once the new binary is in place, the
-// install ends with a meter that answers, or with the previous binary back and
-// a message saying why. These tests run launchd/install.sh against stand-ins for
-// launchctl, curl and sleep (the live meter is never touched). The stand-in
-// service answers only when it is loaded and the binary holds "good".
+// install ends with a meter that answers, or restores the previous files and
+// reports whether the previous meter answers. The stand-in service answers
+// only when it is loaded and the binary it last started holds "good".
 
 const (
 	stubLaunchctl = `#!/bin/sh
 echo "launchctl $*" >> "$STUB/calls"
 case "$1" in
 print) [ -f "$STUB/loaded" ] ;;
-bootout) rm -f "$STUB/loaded" ;;
+bootout)
+  if [ -f "$STUB/fail-bootout" ]; then echo "Boot-out failed: Operation not permitted" >&2; exit 1; fi
+  rm -f "$STUB/loaded" "$STUB/running" ;;
 bootstrap)
   if [ -f "$STUB/fail-bootstrap" ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
-  : > "$STUB/loaded" ;;
+  if [ -f "$STUB/reject-new-plist" ] && ! grep -q 'Previous meter configuration' "$3"; then
+    echo "Bootstrap failed: Invalid property list" >&2; exit 5
+  fi
+  : > "$STUB/loaded"
+  cp "$T3_USAGE_BIN" "$STUB/running" ;;
 kickstart)
-  [ -f "$STUB/loaded" ] || { echo "Could not find service" >&2; exit 113; } ;;
+  [ -f "$STUB/loaded" ] || { echo "Could not find service" >&2; exit 113; }
+  cp "$T3_USAGE_BIN" "$STUB/running" ;;
 esac
 `
-	stubCurl  = "#!/bin/sh\n[ -f \"$STUB/loaded\" ] && grep -q good \"$T3_USAGE_BIN\"\n"
+	stubCurl  = "#!/bin/sh\n[ -f \"$STUB/loaded\" ] && grep -q good \"$STUB/running\"\n"
 	stubSleep = "#!/bin/sh\nexit 0\n"
 )
 
@@ -39,6 +47,8 @@ type installRun struct {
 // previous binary, and a service that is loaded or not.
 func newInstall(t *testing.T, bin, prev string, loaded bool) *installRun {
 	t.Helper()
+	t.Setenv("USER", "usage-test")
+	t.Setenv("LAUNCHD_SKIP_LOAD", "0")
 	root := t.TempDir()
 	r := &installRun{stub: filepath.Join(root, "stub"), home: filepath.Join(root, "home"), bin: filepath.Join(root, "bin", "t3-usage")}
 	for _, d := range []string{r.stub, r.home, filepath.Dir(r.bin)} {
@@ -57,6 +67,7 @@ func newInstall(t *testing.T, bin, prev string, loaded bool) *installRun {
 	}
 	if loaded {
 		r.write(t, filepath.Join(r.stub, "loaded"), "")
+		r.write(t, filepath.Join(r.stub, "running"), prev)
 	}
 	return r
 }
@@ -76,12 +87,14 @@ func (r *installRun) install(t *testing.T, extraEnv ...string) (int, string) {
 		"PATH="+r.stub+":"+os.Getenv("PATH"), "STUB="+r.stub, "HOME="+r.home,
 		"T3_USAGE_BIN="+r.bin, "T3_USAGE_HEALTH_URL=http://stand-in/api/plan-usage")
 	cmd.Env = append(cmd.Env, extraEnv...)
-	out, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
 	if err == nil {
-		return 0, string(out)
+		return 0, stderr.String()
 	}
 	if ee, ok := err.(*exec.ExitError); ok {
-		return ee.ExitCode(), string(out)
+		return ee.ExitCode(), stderr.String()
 	}
 	t.Fatal(err)
 	return -1, ""
@@ -89,11 +102,28 @@ func (r *installRun) install(t *testing.T, extraEnv ...string) (int, string) {
 
 func (r *installRun) binary(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(r.bin)
+	return readInstallFile(t, r.bin)
+}
+
+func readInstallFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func (r *installRun) plist() string {
+	return filepath.Join(r.home, "Library", "LaunchAgents", "com.marcelocantos.t3-usage.plist")
+}
+
+func (r *installRun) previousPlist(t *testing.T) string {
+	t.Helper()
+	r.renderPlist(t)
+	old := readInstallFile(t, r.plist()) + "<!-- Previous meter configuration -->\n\n"
+	r.write(t, r.plist(), old)
+	return old
 }
 
 func (r *installRun) has(name string) bool {
@@ -155,6 +185,75 @@ func TestInstallRestoresWhenBootstrapFails(t *testing.T) {
 	}
 	if !strings.Contains(out, "Input/output error") {
 		t.Fatalf("the bootstrap error was swallowed: %s", out)
+	}
+	if _, err := os.Stat(r.plist()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("rollback left a new plist where none existed, stat error = %v", err)
+	}
+}
+
+func TestInstallRestoresBeforeRenderingPlist(t *testing.T) {
+	r := newInstall(t, "bad", "good-old", true)
+	old := r.previousPlist(t)
+	if err := os.Unsetenv("USER"); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := r.install(t)
+	if code == 0 || !strings.Contains(stderr, "USER") {
+		t.Errorf("want the unset USER error and a nonzero exit, got %d: %s", code, stderr)
+	}
+	r.checkRollback(t, old, stderr)
+}
+
+func TestInstallRestoresPlistWhenLaunchctlRejectsNewPlist(t *testing.T) {
+	r := newInstall(t, "good-new", "good-old", true)
+	old := r.previousPlist(t)
+	r.write(t, filepath.Join(r.stub, "reject-new-plist"), "")
+	code, stderr := r.install(t)
+	if code == 0 || !strings.Contains(stderr, "Invalid property list") {
+		t.Errorf("want the bootstrap error and a nonzero exit, got %d: %s", code, stderr)
+	}
+	r.checkRollback(t, old, stderr)
+}
+
+func TestInstallReportsBootoutError(t *testing.T) {
+	r := newInstall(t, "good-new", "good-old", true)
+	old := r.previousPlist(t)
+	r.write(t, filepath.Join(r.stub, "fail-bootout"), "")
+	code, stderr := r.install(t)
+	if code == 0 || !strings.Contains(stderr, "Boot-out failed: Operation not permitted") {
+		t.Errorf("want the bootout error on stderr and a nonzero exit, got %d: %s", code, stderr)
+	}
+	r.checkRollback(t, old, stderr)
+}
+
+func TestInstallRestoresLoadedPlistWhenTheNewMeterDoesNotAnswer(t *testing.T) {
+	r := newInstall(t, "bad", "good-old", true)
+	old := r.previousPlist(t)
+	code, stderr := r.install(t)
+	if code == 0 {
+		t.Error("an unhealthy install exited 0")
+	}
+	r.checkRollback(t, old, stderr)
+	if got := strings.Count(callsOf(t, r), "launchctl bootstrap "); got != 2 {
+		t.Errorf("bootstrap ran %d times, want new and previous plists loaded", got)
+	}
+}
+
+func (r *installRun) checkRollback(t *testing.T, oldPlist, stderr string) {
+	t.Helper()
+	if got := r.binary(t); got != "good-old" {
+		t.Errorf("binary = %q, want the previous one restored", got)
+	}
+	if got := readInstallFile(t, r.plist()); got != oldPlist {
+		t.Error("rollback did not restore the exact previous plist bytes")
+	}
+	if !strings.Contains(stderr, "answers again") {
+		t.Errorf("stderr does not say the rollback worked: %s", stderr)
+	}
+	if !r.has("loaded") || !r.has("running") {
+		t.Error("rollback left the service stopped")
+	} else if got := readInstallFile(t, filepath.Join(r.stub, "running")); got != "good-old" {
+		t.Errorf("running binary = %q, want the previous meter", got)
 	}
 }
 
