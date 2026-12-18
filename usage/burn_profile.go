@@ -11,6 +11,17 @@ import (
 
 const resetsKeyBucket = 10 * time.Minute
 
+// subWindowMinPeriods is how many uncensored finished periods a per-model
+// sub-window needs before it learns its own weekday shape. Seven shares from
+// fewer weeks are dominated by a single heavy day (measured 2026-12-18 on
+// Fable: dropping one of seven weeks moved today's expected-used by 13
+// points), so until then it follows its account's shape.
+const subWindowMinPeriods = 8
+
+// midPeriodResetJump is the rise in remaining percent between two samples that
+// marks a limit reset inside a period. Ordinary readings never rise this far.
+const midPeriodResetJump = 50
+
 type burnSample struct {
 	at, reset               time.Time
 	remaining               float64
@@ -43,6 +54,25 @@ func burnWindowDuration(name string) time.Duration {
 	default:
 		return 0
 	}
+}
+
+// censoredPeriod reports whether a period's spend cannot show the owner's
+// natural weekday shape. It is true when the allowance ran out more than a day
+// before the reset (the days after it are zero because nothing was left, not
+// because nothing was wanted), or when remaining jumped back up mid-period
+// (a limit reset, so the period holds two bursts, not one curve). pts is
+// sorted by time.
+func censoredPeriod(pts []burnSample) bool {
+	reset := pts[0].reset
+	for i, p := range pts {
+		if p.remaining <= 0 && reset.Sub(p.at) > 24*time.Hour {
+			return true
+		}
+		if i > 0 && p.remaining-pts[i-1].remaining >= midPeriodResetJump {
+			return true
+		}
+	}
+	return false
 }
 
 func calculateBurnProfiles(samples []burnSample) map[string]BurnProfile {
@@ -101,6 +131,9 @@ func calculateBurnProfiles(samples []burnSample) map[string]BurnProfile {
 		duration := burnWindowDuration(pts[0].window)
 		start := pts[0].reset.Add(-duration)
 		if pts[0].at.Sub(start) > 24*time.Hour || pts[0].reset.Sub(pts[len(pts)-1].at) > 24*time.Hour {
+			continue
+		}
+		if censoredPeriod(pts) {
 			continue
 		}
 		var daily [7]float64

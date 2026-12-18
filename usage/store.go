@@ -641,11 +641,20 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 	}
 }
 
-// profileFor is the learned burn profile of w's canonical window, or nil.
-// The returned value is a copy.
+// profileFor is the learned burn profile for w, or nil. The returned value is
+// a copy. A per-model sub-window ("weekly_model") shares its account's period
+// and usually its working days, so until it has subWindowMinPeriods finished
+// uncensored periods of its own it follows the account's weekly profile, which
+// puts both chevrons in the same place. Without a usable account profile its
+// own thin one is still used.
 func (s *Store) profileFor(provider string, w StoredWindow) *BurnProfile {
 	name := canonicalWindowName(provider, w.Name, w.Model, float64(w.LimitWindow))
 	p, ok := s.profiles[burnKey(provider, name)]
+	if name == "weekly_model" && (!ok || p.Windows < subWindowMinPeriods) {
+		if parent, pok := s.profiles[burnKey(provider, "weekly")]; pok && usableProfile(&parent) {
+			return &parent
+		}
+	}
 	if !ok {
 		return nil
 	}
