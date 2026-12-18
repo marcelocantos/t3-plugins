@@ -589,6 +589,9 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 				PaceBasis:          pace.Basis,
 				PaceLine:           PaceLinePoints(sw, profile),
 			}
+			if !successTime.IsZero() {
+				servedWindow.observedPace = ClassifyWindow(sw, successTime, th, profile).Expected
+			}
 			// Both percentages are always served when either is known, so no
 			// surface derives one from the other.
 			if servedWindow.UsedPercent == nil && servedWindow.RemainingPercent != nil {
@@ -624,6 +627,7 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 			Stale:       st.status != "available",
 			StaleAt:     staleAtStr,
 			Windows:     planWindows,
+			pastDue:     st.status != "available" || (!staleAt.IsZero() && !now.Before(staleAt)),
 		}
 		servedBackend.present()
 		backends = append(backends, servedBackend)

@@ -98,6 +98,9 @@ type PlanWindow struct {
 	// PoolMembers is set only on a pool's window (pool.go): each member
 	// account's own reading of it.
 	PoolMembers []PoolMemberWindow `json:"pool_members,omitempty"`
+	// observedPace is the expected used percent when the reading was taken,
+	// which a stale pool is judged against (pool.go).
+	observedPace *float64
 }
 
 // PlanBackend is one provider entry in the served /api/plan-usage snapshot.
@@ -127,6 +130,9 @@ type PlanBackend struct {
 	Label   string       `json:"label"`
 	Company string       `json:"company"`
 	Windows []PlanWindow `json:"windows"`
+	// pastDue is true when the reading is stale at computed_at: unavailable,
+	// or past StaleAt.
+	pastDue bool
 }
 
 // PlanSnapshot is the wire payload returned by GET /api/plan-usage and

@@ -14,7 +14,7 @@ test that draws it.
 | `stale`, `stale_at` | provider | the reading is not current. One rule on every surface: stale when `stale` is true, or when `stale_at` is set and the surface's clock has reached it, or when the surface has lost the meter (a feed problem or a pending replica). `stale` already means the provider is not `available`; no surface reads `status` for it, and none has an age limit of its own |
 | `used_percent`, `remaining_percent` | window | always both, when either is known |
 | `pace_percent`, `pace_basis` | window | where the marker sits: the history-derived expected used percent (`profile`), or elapsed time when the meter has no usable history for the window (`elapsed`, never silent: the value is labelled) |
-| `band` | window | the colour of the fill (`ok` green, `ahead` amber, `hot` red, `under` blue, `locked` purple). For an unavailable provider it is the band the last reading had when it was taken, so a stale bar keeps its colour and no surface digs it out of history |
+| `band` | window | the colour of the fill (`ok` green, `ahead` amber, `hot` red, `under` blue, `locked` purple). For an unavailable provider it is the band the last reading had when it was taken, so a stale bar keeps its colour and no surface digs it out of history. A pool is stale when any member is unavailable or past its `stale_at`, and then keeps the band of its members' readings the same way |
 | `label`, `short_label`, `group` | window | the window's name, its one-character form for narrow surfaces, and the family it shares with a neighbour (`Gem` for `Gem 5h` and `Gem Wk`) |
 | `label`, `company` | provider | the provider's name and the vendor whose mark is drawn |
 

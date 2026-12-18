@@ -45,7 +45,10 @@ provider ids, in served order) and pooled windows. A pooled window's `used_perce
 `pace_percent` are the means of the members' served values (the accounts are the same plan, so
 equal weights), and its band and pressure follow from those by the same rule as any window
 (`PoolPace` in `pace.go`). It is exhausted only when every member is; `resets_at` is the earliest
-member reset; `pool_members` carries each account's own used percent, band and reset. The member
+member reset; `pool_members` carries each account's own used percent, band and reset. While the
+pool is stale (any member unavailable or past its `stale_at`), its band and pressure are those of
+the members' readings at the time they were taken, so the colour moves only when a reading does;
+`pace_percent` and `gap_percent` still follow the clock. The member
 backends are still served unchanged in `backends`, so consumers that ignore `pools` see no change.
 
 The panel draws the pool once on the strip, where its first member would be, and its details list

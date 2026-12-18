@@ -6,7 +6,10 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func f64(v float64) *float64 { return &v }
@@ -109,5 +112,54 @@ func TestPoolStaleWhenAnyMemberIs(t *testing.T) {
 	p := buildPools([]PlanBackend{a, b}, DefaultPlanThresholds())[0]
 	if !p.Stale || p.Status != "unavailable" || p.Reason == "" {
 		t.Fatalf("pool = %+v", p.PlanBackend)
+	}
+}
+
+// A stale pool keeps the colour of its last valid observation: pace moves with
+// the clock, but no reading has (usage-states.md).
+func TestStalePoolKeepsItsVerdict(t *testing.T) {
+	read := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	for name, fail := range map[string]bool{"past-stale-at": false, "member-unavailable": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for id, used := range map[string]int{"claudeAgent": 40, "claudeAgent2": 20} {
+				if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(claudeCache(id, id, "", used, read.Format(time.RFC3339))), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := OpenStoreWithClock(filepath.Join(dir, "usage.sqlite"), fixedClock(read))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			if n := NewPoller(dir, store, time.Second).PollOnce(read); n != 2 {
+				t.Fatalf("ingested %d", n)
+			}
+			if fail {
+				if _, err := store.RecordReading(StoredReading{Provider: "claudeAgent2", Status: "unavailable", Reason: "auth", AttemptedAt: read.Add(time.Minute)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			week := func(now time.Time) PlanWindow {
+				t.Helper()
+				snap, err := store.Snapshot(now)
+				if err != nil || len(snap.Pools) != 1 {
+					t.Fatalf("pools %+v err %v", snap.Pools, err)
+				}
+				return snap.Pools[0].Windows[0]
+			}
+			// 30% used, 3 of 7 days gone at the reading: on pace. Three days
+			// later the same reading would be far behind pace ("locked").
+			want := week(read)
+			if want.Band != string(PlanBandOK) || want.Pressure == nil {
+				t.Fatalf("at the reading: %+v", want)
+			}
+			for _, later := range []time.Duration{20 * time.Minute, 72 * time.Hour, 200 * time.Hour} {
+				got := week(read.Add(later))
+				if got.Band != want.Band || got.Pressure == nil || math.Abs(*got.Pressure-*want.Pressure) > 1e-9 {
+					t.Errorf("after %s: band %q pressure %v, want %q %v", later, got.Band, got.Pressure, want.Band, *want.Pressure)
+				}
+			}
+		})
 	}
 }

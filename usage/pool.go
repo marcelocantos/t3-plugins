@@ -70,12 +70,14 @@ func poolOf(driver string, members []PlanBackend, th PlanThresholds) PlanPool {
 	family := familyOf(members[0].Provider, driver)
 	p.DisplayName = strings.TrimSpace(knownProviderLabels[family] + " pool")
 	var oldestSuccess, earliestStale string
+	stale := false
 	for _, m := range members {
 		p.Members = append(p.Members, m.Provider)
 		if m.Status != "available" {
 			p.Status, p.Reason = m.Status, strings.TrimSpace(m.Label+": "+m.Reason)
 		}
 		p.Stale = p.Stale || m.Stale
+		stale = stale || m.pastDue
 		if oldestSuccess == "" || laterRFC3339(oldestSuccess, m.SuccessAt) {
 			oldestSuccess = m.SuccessAt
 			p.FetchedAt, p.AttemptedAt = m.FetchedAt, m.AttemptedAt
@@ -105,12 +107,13 @@ func poolOf(driver string, members []PlanBackend, th PlanThresholds) PlanPool {
 		}
 	}
 	for _, k := range order {
-		var used, expected []*float64
+		var used, expected, observed []*float64
 		var exhausted []bool
 		w := PlanWindow{Name: k.name, Model: k.model, History: []PlanHistoryPoint{}}
 		for _, e := range byKey[k] {
 			used = append(used, e.w.UsedPercent)
 			expected = append(expected, e.w.PacePercent)
+			observed = append(observed, e.w.observedPace)
 			exhausted = append(exhausted, e.w.State == StateExhausted)
 			if e.w.ResetsAt != nil && (w.ResetsAt == nil || laterRFC3339(*w.ResetsAt, *e.w.ResetsAt)) {
 				r := *e.w.ResetsAt
@@ -126,7 +129,14 @@ func poolOf(driver string, members []PlanBackend, th PlanThresholds) PlanPool {
 		}
 		pace := PoolPace(used, expected, exhausted, k.name == "session", th)
 		w.UsedPercent, w.PacePercent, w.GapPercent = pace.Used, pace.Expected, pace.Gap
-		w.Band, w.Pressure = string(pace.Band), pace.Pressure
+		// A stale pool keeps the verdict of its last valid observation, so its
+		// colour moves only when a reading does (usage-states.md). The served
+		// pace and gap still follow the clock, as a single account's do.
+		verdict := pace
+		if stale {
+			verdict = PoolPace(used, observed, exhausted, k.name == "session", th)
+		}
+		w.Band, w.Pressure = string(verdict.Band), verdict.Pressure
 		if pace.Used != nil {
 			rem := 100 - *pace.Used
 			w.RemainingPercent = &rem
