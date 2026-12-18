@@ -369,3 +369,24 @@ body {
 /* Vendor marks take T3's colour for the current theme. */
 .model-icon { color: var(--mark-dark, currentColor); }
 [data-theme="light"] .model-icon { color: var(--mark-light, currentColor); }
+
+/* A pool's detail row lists each member account's reading in place of a burn chart. */
+.usage-pool-members {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.usage-pool-member {
+  white-space: nowrap;
+}
+.usage-pool-badge {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+.usage-pool-member .plan-avail { font-weight: 700; color: var(--green); }
+.usage-pool-member .plan-avail.plan-ahead { color: var(--amber); }
+.usage-pool-member .plan-avail.plan-hot,
+.usage-pool-member .plan-avail.plan-exhausted { color: var(--red); }
+.usage-pool-member .plan-avail.plan-under { color: var(--plan-under); }
+.usage-pool-member .plan-avail.plan-locked { color: var(--plan-locked); }

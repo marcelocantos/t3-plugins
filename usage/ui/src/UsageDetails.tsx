@@ -4,8 +4,25 @@
 import { BurnChart } from './BurnChart';
 import { ProviderMark } from './companyMark';
 import { humanDuration, pct, rolloverCell } from './format';
-import { formatWindow, providerIsStale } from './pace';
-import { usedPercentOf, type PlanBackend } from './types';
+import { CLASS_EXHAUSTED, formatWindow, paceClassForBand, providerIsStale } from './pace';
+import { usedPercentOf, type PlanBackend, type PoolMemberWindow } from './types';
+
+// A pool's burn cell lists each member account's own reading of the window.
+function PoolMembers({ members }: { members: PoolMemberWindow[] }) {
+  return (
+    <span className="usage-pool-members">
+      {members.map((m, i) => {
+        const paint = [paceClassForBand(m.band) || '', m.state === 'exhausted' ? CLASS_EXHAUSTED : ''].join(' ').trim();
+        return (
+          <span key={`${m.provider}-${i}`} className="usage-pool-member" title={m.label}>
+            <span className="usage-pool-badge">{m.badge || m.label}</span>{' '}
+            <span className={`plan-avail ${paint}`}>{pct(m.used_percent)}</span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
 
 // The provider's name, as the meter serves it.
 export function providerLabel(backend: PlanBackend, fallback = 'Provider'): string {
@@ -59,7 +76,13 @@ export function UsageDetails({ backends, disconnected, now }: { backends: PlanBa
                     </td>
                     <td className="usage-detail-rollover">{win ? rolloverCell(win.resets_at, now) : '—'}</td>
                     <td className={`plan-burn ${paint}`}>
-                      {readable ? <BurnChart window={win} /> : <span className="usage-note">No reading</span>}
+                      {win?.pool_members?.length ? (
+                        <PoolMembers members={win.pool_members} />
+                      ) : readable ? (
+                        <BurnChart window={win} />
+                      ) : (
+                        <span className="usage-note">No reading</span>
+                      )}
                     </td>
                   </tr>
                 );

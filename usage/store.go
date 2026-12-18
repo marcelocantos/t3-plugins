@@ -638,6 +638,7 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 		ComputedAt: computedAt,
 		Pending:    false,
 		Backends:   backends,
+		Pools:      buildPools(backends, th),
 	}
 }
 

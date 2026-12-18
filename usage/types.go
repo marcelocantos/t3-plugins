@@ -95,6 +95,9 @@ type PlanWindow struct {
 	Label      string `json:"label"`
 	ShortLabel string `json:"short_label"`
 	Group      string `json:"group,omitempty"`
+	// PoolMembers is set only on a pool's window (pool.go): each member
+	// account's own reading of it.
+	PoolMembers []PoolMemberWindow `json:"pool_members,omitempty"`
 }
 
 // PlanBackend is one provider entry in the served /api/plan-usage snapshot.
@@ -135,4 +138,7 @@ type PlanSnapshot struct {
 	ComputedAt string        `json:"computed_at"`
 	Pending    bool          `json:"pending"`
 	Backends   []PlanBackend `json:"backends"`
+	// Pools are accounts of one driver served as one allowance (pool.go). The
+	// member backends are still in Backends.
+	Pools []PlanPool `json:"pools,omitempty"`
 }

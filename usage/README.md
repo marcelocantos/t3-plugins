@@ -36,6 +36,23 @@ Each served backend carries T3's presentation from the instance's latest cache: 
 (empty when T3 draws none; the meter never derives it). The panel picks the vendor mark from
 `driver` and draws the badge on its corner, filled with `accent_color` when set.
 
+## Account pools
+
+When T3 runs two or more instances of a pooled driver (today only `claudeAgent`: the owner's two
+Claude subscriptions), the snapshot also serves `pools`: one backend-shaped entry per driver, with
+`provider` `pool:<driver>`, `label` such as `Claude pool`, `members` (the member backends'
+provider ids, in served order) and pooled windows. A pooled window's `used_percent` and
+`pace_percent` are the means of the members' served values (the accounts are the same plan, so
+equal weights), and its band and pressure follow from those by the same rule as any window
+(`PoolPace` in `pace.go`). It is exhausted only when every member is; `resets_at` is the earliest
+member reset; `pool_members` carries each account's own used percent, band and reset. The member
+backends are still served unchanged in `backends`, so consumers that ignore `pools` see no change.
+
+The panel draws the pool once on the strip, where its first member would be, and its details list
+the pool (with each account's reading in place of a burn chart) and then each account with its own
+charts. Routing to whichever account has room, and moving threads off a hot account, are
+pressgang's (`pressgang claude-pick`, `--claude-pooling`).
+
 ## Pace: one definition, computed here
 
 The meter is the single source of truth for pace. "On pace" is the window's learned weekday burn

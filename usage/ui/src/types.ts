@@ -39,6 +39,19 @@ export type PlanWindow = {
   label?: string;
   short_label?: string;
   group?: string;
+  // Set only on a pool's window (usage/pool.go): each member account's own reading.
+  pool_members?: PoolMemberWindow[] | null;
+};
+
+export type PoolMemberWindow = {
+  provider?: string;
+  label?: string;
+  badge?: string;
+  accent_color?: string;
+  used_percent?: number | null;
+  band?: string | null;
+  resets_at?: string | null;
+  state?: 'exhausted' | 'normal' | 'missing';
 };
 
 export type PlanBackend = {
@@ -71,7 +84,49 @@ export type PlanSnapshot = {
   pending?: boolean;
   error?: string;
   backends?: PlanBackend[];
+  // Accounts of one driver served as one allowance; members are backend provider ids.
+  pools?: PlanPool[];
 };
+
+export type PlanPool = PlanBackend & { members?: string[] };
+
+// stripBackends puts each served pool where its first member account would be
+// and drops the members from the strip. detailBackends lists each pool followed
+// by its member accounts, so the details keep per-account rows.
+function poolOrder(snapshot: PlanSnapshot | undefined, keepMembers: boolean): PlanBackend[] {
+  const backends = snapshot?.backends || [];
+  const pools = (snapshot?.pools || []).filter((p) => Array.isArray(p.members) && p.members.length > 1);
+  const poolOf = new Map<string, PlanPool>();
+  for (const pool of pools) for (const id of pool.members || []) poolOf.set(id, pool);
+  const out: PlanBackend[] = [];
+  const placed = new Set<PlanPool>();
+  for (const backend of backends) {
+    const pool = backend.provider ? poolOf.get(backend.provider) : undefined;
+    if (!pool) {
+      out.push(backend);
+      continue;
+    }
+    if (!placed.has(pool)) {
+      placed.add(pool);
+      out.push(pool);
+      if (keepMembers) {
+        for (const id of pool.members || []) {
+          const member = backends.find((b) => b.provider === id);
+          if (member) out.push(member);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function stripBackends(snapshot: PlanSnapshot | undefined): PlanBackend[] {
+  return poolOrder(snapshot, false);
+}
+
+export function detailBackends(snapshot: PlanSnapshot | undefined): PlanBackend[] {
+  return poolOrder(snapshot, true);
+}
 
 // The meter serves used_percent whenever it knows either percentage.
 export function usedPercentOf(w: { used_percent?: number | null }): number | null {

@@ -294,3 +294,65 @@ func PaceLinePoints(w StoredWindow, profile *BurnProfile) []PacePoint {
 	}
 	return append(out, point(end))
 }
+
+// PooledPace is one window pooled across accounts of the same driver: the
+// owner's two Claude subscriptions read as one allowance. The accounts are
+// taken to be the same size (both are the same plan), so the pool's used and
+// expected percents are the means of the members' served values, and the band
+// and pressure follow from those exactly as for one window. The pool is
+// exhausted only when every member is.
+type PooledPace struct {
+	Used     *float64
+	Expected *float64
+	Gap      *float64 // Expected - Used; positive is behind pace
+	Band     PlanBand
+	Pressure *float64
+}
+
+// PoolPace pools served member windows. used and expected hold each member's
+// served used_percent and pace_percent (nil when unknown); exhausted says
+// whether each member's state is exhausted. session clamps under/locked to ok
+// as for a single session window.
+func PoolPace(used, expected []*float64, exhausted []bool, session bool, th PlanThresholds) PooledPace {
+	var out PooledPace
+	mean := func(xs []*float64) *float64 {
+		if len(xs) == 0 {
+			return nil
+		}
+		sum := 0.0
+		for _, x := range xs {
+			if x == nil {
+				return nil
+			}
+			sum += *x
+		}
+		m := sum / float64(len(xs))
+		return &m
+	}
+	out.Used, out.Expected = mean(used), mean(expected)
+	if out.Used != nil && out.Expected != nil {
+		g := *out.Expected - *out.Used
+		out.Gap = &g
+	}
+	all := len(exhausted) > 0
+	for _, e := range exhausted {
+		all = all && e
+	}
+	if all {
+		out.Band = PlanBandExhausted
+		return out
+	}
+	if out.Used == nil || out.Expected == nil {
+		out.Band = PlanBandOK
+		return out
+	}
+	p := Pressure(*out.Used, *out.Expected, th)
+	out.Band = BandOfPressure(p, th)
+	if session && (out.Band == PlanBandUnder || out.Band == PlanBandLocked) {
+		out.Band = PlanBandOK
+	}
+	if !math.IsNaN(p) && !math.IsInf(p, 0) {
+		out.Pressure = &p
+	}
+	return out
+}

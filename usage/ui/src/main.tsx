@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { providerIsStale } from './pace';
-import type { PlanBackend, PlanSnapshot } from './types';
+import { detailBackends, stripBackends, type PlanBackend, type PlanSnapshot } from './types';
 import { UsageCharts } from './UsageCharts';
 import { UsageWindow } from './UsageWindow';
 import { BackendMark, providerLabel, UsageDetails } from './UsageDetails';
@@ -165,6 +165,9 @@ function App() {
 
   // The meter leaves out any provider the owner does not use; the panel draws what it serves.
   const backends = snapshot?.backends || [];
+  // The strip draws each account pool once; the details list the pool, then its accounts.
+  const strip = stripBackends(snapshot);
+  const detailed = detailBackends(snapshot);
 
   const closeDetails = () => {
     bridge.current?.postMessage({ type: 'surface.close', surfaceId: surfaceId.current || 'usage-details' });
@@ -181,7 +184,7 @@ function App() {
     popupOpen.current = true;
     setBridgeError('');
     const box = element.getBoundingClientRect();
-    const rows = backends.reduce((count, backend) => count + Math.max(1, backend.windows?.length || 0), 0);
+    const rows = detailed.reduce((count, backend) => count + Math.max(1, backend.windows?.length || 0), 0);
     bridge.current.postMessage({
       type: 'surface.open',
       requestId: 'usage-details',
@@ -194,7 +197,7 @@ function App() {
         width: DETAILS_WIDTH,
         height: Math.min(
           DETAILS_MAX_HEIGHT,
-          Math.max(DETAILS_MIN_HEIGHT, DETAILS_HEADER_HEIGHT + rows * DETAILS_ROW_HEIGHT + backends.length * DETAILS_NOTE_HEIGHT),
+          Math.max(DETAILS_MIN_HEIGHT, DETAILS_HEADER_HEIGHT + rows * DETAILS_ROW_HEIGHT + detailed.length * DETAILS_NOTE_HEIGHT),
         ),
       },
       content: { kind: 'web', path: '?details=1' },
@@ -213,7 +216,7 @@ function App() {
   if (details) {
     return (
       <main className="usage-detail-page">
-        <UsageDetails backends={backends} disconnected={!!error} now={now} />
+        <UsageDetails backends={detailed} disconnected={!!error} now={now} />
         {error && <p className="usage-error" role="status">{error}</p>}
       </main>
     );
@@ -251,12 +254,12 @@ function App() {
       {!snapshot && !error && <p className="usage-note" role="status">Reading usage…</p>}
       {snapshot?.pending && <p className="usage-note" role="status">Waiting for first usage readings…</p>}
       {snapshot && !snapshot.pending && !backends.length && <p className="usage-note">No providers reported yet.</p>}
-      {backends.map((backend, i) => (
+      {strip.map((backend, i) => (
         <Provider key={`${backend.provider}-${i}`} backend={backend} disconnected={!!error} now={now} />
       ))}
       {inlineDetails && (
         <div className="usage-local-popup" role="dialog" aria-label="Usage details" onPointerLeave={closeDetails}>
-          <UsageDetails backends={backends} disconnected={!!error} now={now} />
+          <UsageDetails backends={detailed} disconnected={!!error} now={now} />
         </div>
       )}
     </main>
