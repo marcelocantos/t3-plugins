@@ -22,6 +22,14 @@ const subWindowMinPeriods = 8
 // marks a limit reset inside a period. Ordinary readings never rise this far.
 const midPeriodResetJump = 50
 
+// spentFloorRemaining is the remaining percent at or below which a period is
+// treated as spent. Provider readings are whole percents, so a capped week can
+// freeze at 1–2% rather than at exactly 0. Measured 2026-12-19 on the live
+// store: Fable's week ending 2026-12-07 stayed at 2% remaining for 115 h while
+// claude/weekly kept falling from 40% to 4%; a floor of 1% would miss that
+// week, and a floor of 5% would also drop a grok week that still had 3% left.
+const spentFloorRemaining = 2.0
+
 type burnSample struct {
 	at, reset               time.Time
 	remaining               float64
@@ -58,21 +66,35 @@ func burnWindowDuration(name string) time.Duration {
 
 // censoredPeriod reports whether a period's spend cannot show the owner's
 // natural weekday shape. It is true when the allowance ran out more than a day
-// before the reset (the days after it are zero because nothing was left, not
+// before the reset (the days after it are flat because nothing was left, not
 // because nothing was wanted), or when remaining jumped back up mid-period
-// (a limit reset, so the period holds two bursts, not one curve). pts is
-// sorted by time.
+// (a limit reset, so the period holds two bursts, not one curve). Running out
+// is remaining staying at or below spentFloorRemaining, not only hitting
+// exactly zero: a one-sample dip that recovers is kept. pts is sorted by time.
 func censoredPeriod(pts []burnSample) bool {
 	reset := pts[0].reset
+	var lastAboveFloor time.Time
+	sawFloor := false
 	for i, p := range pts {
-		if p.remaining <= 0 && reset.Sub(p.at) > 24*time.Hour {
-			return true
-		}
 		if i > 0 && p.remaining-pts[i-1].remaining >= midPeriodResetJump {
 			return true
 		}
+		if p.remaining <= 0 && reset.Sub(p.at) > 24*time.Hour {
+			return true
+		}
+		if p.remaining <= spentFloorRemaining {
+			sawFloor = true
+		} else {
+			lastAboveFloor = p.at
+		}
 	}
-	return false
+	if !sawFloor {
+		return false
+	}
+	if lastAboveFloor.IsZero() {
+		return reset.Sub(pts[0].at) > 24*time.Hour
+	}
+	return reset.Sub(lastAboveFloor) > 24*time.Hour
 }
 
 func calculateBurnProfiles(samples []burnSample) map[string]BurnProfile {

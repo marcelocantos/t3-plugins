@@ -31,7 +31,7 @@ func evenBurn(h int) float64 { return float64(h) * 100 / (7 * 24) }
 // capped days because the allowance was gone, not because the owner rested.
 // It must not teach the weekday shape.
 func TestBurnProfileSkipsPeriodsCappedBeforeReset(t *testing.T) {
-	// Mon 2026-12-14 02:00Z is a period start; weeks end on Mondays 02:00Z.
+	// Mon 2026-12-07 02:00Z is a period end; weeks end on Mondays 02:00Z.
 	end := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
 	var samples []burnSample
 	for w := 0; w < 3; w++ {
@@ -78,6 +78,62 @@ func TestBurnProfileSkipsPeriodsWithMidPeriodReset(t *testing.T) {
 	samples = append(samples, burnSample{at: end.Add(time.Hour), reset: end.Add(7 * 24 * time.Hour), remaining: 100, provider: "claude", window: "weekly", canonical: true})
 	if got := calculateBurnProfiles(samples)["claude/weekly"].Windows; got != 3 {
 		t.Fatalf("Windows=%d, want 3: the period with a mid-period reset must not count", got)
+	}
+}
+
+// A week that freezes just above empty is as capped as one that hits zero:
+// remaining stays at the floor because nothing is left to spend, not because
+// the owner rested. Live history 2026-12-19: Fable's week ending 2026-12-07
+// sat at 2% remaining for ~115 h while the account weekly kept falling.
+func TestBurnProfileSkipsPeriodsFrozenNearEmptyBeforeReset(t *testing.T) {
+	end := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
+	var samples []burnSample
+	for w := 0; w < 3; w++ {
+		samples = append(samples, profileWeek("claude", "weekly", "", end.Add(time.Duration(w)*-7*24*time.Hour), evenBurn)...)
+	}
+	samples = append(samples, profileWeek("claude", "weekly", "", end.Add(-3*7*24*time.Hour), func(h int) float64 {
+		if h >= 48 {
+			return 98
+		}
+		return float64(h) * 98 / 48
+	})...)
+	samples = append(samples, burnSample{at: end.Add(time.Hour), reset: end.Add(7 * 24 * time.Hour), remaining: 100, provider: "claude", window: "weekly", canonical: true})
+	p := calculateBurnProfiles(samples)["claude/weekly"]
+	if p.Windows != 3 {
+		t.Fatalf("Windows=%d, want 3: the week frozen at 2%% remaining must not count", p.Windows)
+	}
+	for i, v := range p.Shares {
+		if math.Abs(v-1.0/7) > 0.03 {
+			t.Fatalf("share[%d]=%.3f, want near 1/7 from the three even weeks only: %v", i, v, p.Shares)
+		}
+	}
+}
+
+// A brief dip to the floor that then recovers is ordinary noise, not a cap.
+func TestBurnProfileKeepsPeriodThatDipsNearEmptyThenRecovers(t *testing.T) {
+	end := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
+	var samples []burnSample
+	for w := 0; w < 3; w++ {
+		samples = append(samples, profileWeek("claude", "weekly", "", end.Add(time.Duration(w)*-7*24*time.Hour), evenBurn)...)
+	}
+	samples = append(samples, profileWeek("claude", "weekly", "", end.Add(-3*7*24*time.Hour), func(h int) float64 {
+		// Spend 60% in the first two days so remaining is already near 40,
+		// dip to 2% for one hour, recover, then finish at 90%. The recovery
+		// rise stays under the mid-period reset jump.
+		if h == 48 {
+			return 98
+		}
+		if h < 48 {
+			return float64(h) * 60 / 48
+		}
+		if h < 120 {
+			return 60 + float64(h-48)*20/72
+		}
+		return 80 + float64(h-120)*10/48
+	})...)
+	samples = append(samples, burnSample{at: end.Add(time.Hour), reset: end.Add(7 * 24 * time.Hour), remaining: 100, provider: "claude", window: "weekly", canonical: true})
+	if got := calculateBurnProfiles(samples)["claude/weekly"].Windows; got != 4 {
+		t.Fatalf("Windows=%d, want 4: a one-hour dip to 2%% remaining is not a capped week", got)
 	}
 }
 
