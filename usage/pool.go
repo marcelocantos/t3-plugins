@@ -7,8 +7,8 @@ package main
 // two Claude subscriptions), the meter also serves them as one pool: a
 // backend-shaped entry whose windows pool the members' windows (PoolPace in
 // pace.go), each carrying the members' own readings. The per-account backends
-// are still served unchanged; the panel draws the pool in their place on the
-// strip and lists the pool and then each account in its details.
+// are still served unchanged; the panel draws every account, and a pool never
+// replaces one on the strip or in the details.
 
 import (
 	"strings"

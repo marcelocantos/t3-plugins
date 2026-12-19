@@ -90,42 +90,16 @@ export type PlanSnapshot = {
 
 export type PlanPool = PlanBackend & { members?: string[] };
 
-// stripBackends puts each served pool where its first member account would be
-// and drops the members from the strip. detailBackends lists each pool followed
-// by its member accounts, so the details keep per-account rows.
-function poolOrder(snapshot: PlanSnapshot | undefined, keepMembers: boolean): PlanBackend[] {
-  const backends = snapshot?.backends || [];
-  const pools = (snapshot?.pools || []).filter((p) => Array.isArray(p.members) && p.members.length > 1);
-  const poolOf = new Map<string, PlanPool>();
-  for (const pool of pools) for (const id of pool.members || []) poolOf.set(id, pool);
-  const out: PlanBackend[] = [];
-  const placed = new Set<PlanPool>();
-  for (const backend of backends) {
-    const pool = backend.provider ? poolOf.get(backend.provider) : undefined;
-    if (!pool) {
-      out.push(backend);
-      continue;
-    }
-    if (!placed.has(pool)) {
-      placed.add(pool);
-      out.push(pool);
-      if (keepMembers) {
-        for (const id of pool.members || []) {
-          const member = backends.find((b) => b.provider === id);
-          if (member) out.push(member);
-        }
-      }
-    }
-  }
-  return out;
-}
-
+// The panel draws every served account. A pool is an extra API view for
+// consumers that want one combined allowance; it never replaces an account
+// on the strip or in the details (owner, 2026-12-19: the second Claude
+// account view must stay).
 export function stripBackends(snapshot: PlanSnapshot | undefined): PlanBackend[] {
-  return poolOrder(snapshot, false);
+  return snapshot?.backends || [];
 }
 
 export function detailBackends(snapshot: PlanSnapshot | undefined): PlanBackend[] {
-  return poolOrder(snapshot, true);
+  return snapshot?.backends || [];
 }
 
 // The meter serves used_percent whenever it knows either percentage.

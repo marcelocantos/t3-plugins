@@ -163,9 +163,9 @@ function App() {
     };
   }, []);
 
-  // The meter leaves out any provider the owner does not use; the panel draws what it serves.
+  // The meter leaves out any provider the owner does not use; the panel draws
+  // every served account. A pool never hides an account.
   const backends = snapshot?.backends || [];
-  // The strip draws each account pool once; the details list the pool, then its accounts.
   const strip = stripBackends(snapshot);
   const detailed = detailBackends(snapshot);
 

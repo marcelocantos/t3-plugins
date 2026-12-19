@@ -51,9 +51,9 @@ the members' readings at the time they were taken, so the colour moves only when
 `pace_percent` and `gap_percent` still follow the clock. The member
 backends are still served unchanged in `backends`, so consumers that ignore `pools` see no change.
 
-The panel draws the pool once on the strip, where its first member would be, and its details list
-the pool (with each account's reading in place of a burn chart) and then each account with its own
-charts. Routing to whichever account has room, and moving threads off a hot account, are
+The panel draws every served account on the strip and in the details, the same
+list Jevons and the MX Console draw. A pool never replaces an account there.
+Routing to whichever account has room, and moving threads off a hot account, are
 pressgang's (`pressgang claude-pick`, `--claude-pooling`).
 
 ## Pace: one definition, computed here
