@@ -34,20 +34,28 @@ answers() {
 }
 
 # A meter answers before it has replayed its history, so an answer alone does
-# not show that the new binary can read the database. Wait until it stops
-# saying "starting"; give up when it goes silent, as it does if the replay fails.
+# not show that the new binary can read the database. Wait until the body stops
+# saying "starting", for at most $1 seconds, giving up after $2 requests in a row
+# go unanswered (the meter has died and is not coming back). A failed replay
+# leaves its replay_error on the snapshot the next life serves, so a meter that
+# answers with one is not failing until it has died and come back with it: the
+# error may be a previous binary's, which this one is about to clear. Used after
+# the install and after a rollback alike.
 settled() {
-  local i body misses=0
-  for ((i = 1; i <= 300; i++)); do
+  local i body misses=0 answered=0 died=0
+  for ((i = 1; i <= $1; i++)); do
     if body="$(curl -fsS --max-time 2 "$HEALTH_URL" 2>/dev/null)"; then
       misses=0
+      answered=1
       case "$body" in
+        *'"replay_error":'*) if [[ "$died" = 1 ]]; then return 1; fi ;;
         *'"starting":true'*) ;;
         *) return 0 ;;
       esac
     else
       misses=$((misses + 1))
-      if [[ "$misses" -ge 5 ]]; then return 1; fi
+      if [[ "$answered" = 1 ]]; then died=1; fi
+      if [[ "$misses" -ge $2 ]]; then return 1; fi
     fi
     sleep 1 || return 1
   done
@@ -117,7 +125,7 @@ restore() {
     # start reports its errors. A refused restart can leave the meter answering.
     start || :
   fi
-  if ! answers 20; then
+  if ! settled 300 20; then
     echo "Rollback could not recover $LABEL at $HEALTH_URL." >&2
   elif [[ "$restored" = 1 ]]; then
     echo "Rolled back to $PREV_PATH; $LABEL answers again at $HEALTH_URL." >&2
@@ -198,7 +206,7 @@ if ! answers 20; then
   echo "$LABEL did not answer at $HEALTH_URL" >&2
   exit 1
 fi
-if ! settled; then
+if ! settled 300 5; then
   echo "$LABEL answered but did not finish replaying its history" >&2
   exit 1
 fi

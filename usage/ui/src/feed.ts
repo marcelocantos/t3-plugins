@@ -20,6 +20,7 @@ export function refreshDelay(snapshot: PlanSnapshot | undefined): number {
 export function feedNote(snapshot: PlanSnapshot | undefined, disconnected: boolean, now: number): string | null {
   if (!snapshot) return disconnected ? null : 'Reading usage…';
   if (snapshot.starting && !disconnected) {
+    if (snapshot.replay_error) return `Usage meter cannot start: ${snapshot.replay_error}`;
     if (!snapshot.backends?.length) return 'Usage meter is starting…';
     const age = (now - Date.parse(snapshot.computed_at || '')) / 1000;
     return age >= 60 ? `Usage meter is starting · figures from ${humanDuration(age)} ago` : 'Usage meter is starting…';

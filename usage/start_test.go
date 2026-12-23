@@ -239,3 +239,74 @@ func TestReplayFailureStopsTheMeterAndAStopDoesNot(t *testing.T) {
 		t.Fatal("a meter that never finished starting persisted its snapshot")
 	}
 }
+
+// A replay that fails is shown, not only logged: the next start serves the
+// persisted snapshot with the error on it, until a replay succeeds.
+func TestReplayFailureIsShownByTheNextStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.sqlite")
+	read := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	previous, err := OpenStoreWithClock(path, fixedClock(read))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := previous.RecordReading(availableReading("codex", read, read.Add(72*time.Hour), 40)); err != nil {
+		t.Fatal(err)
+	}
+	if err := previous.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := OpenStarting(path, fixedClock(read))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.FailReplay(errors.New("replay usage history: disk I/O error"))
+	var served PlanSnapshot
+	if err := json.Unmarshal(store.ServedSnapshot(), &served); err != nil {
+		t.Fatal(err)
+	}
+	if !served.Starting || served.ReplayError != "replay usage history: disk I/O error" || len(served.Backends) != 1 {
+		t.Fatalf("after the failure: %+v", served)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The next life shows the error while it replays, and drops it once it has.
+	store, err = OpenStarting(path, fixedClock(read))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m := startMeter(t, store)
+	if got := m.get(t); !got.Starting || got.ReplayError == "" || len(got.Backends) != 1 {
+		t.Fatalf("the next start: %+v", got)
+	}
+	m.release <- nil
+	if got := m.waitReady(t); got.ReplayError != "" || len(got.Backends) != 1 {
+		t.Fatalf("after a replay that works: %+v", got)
+	}
+	m.stop()
+	if err := m.wait(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A replay that fails as the stop arrives is still a failure: the process must
+// not exit 0 over it. A replay that only reports the stop is not.
+func TestReplayErrorUnderACancelledContextIsStillAnError(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := errors.New("disk I/O error")
+	ctx, cancel := context.WithCancel(context.Background())
+	err = serve(ctx, listener, http.NotFoundHandler(), func(ctx context.Context) error {
+		cancel()
+		<-ctx.Done()
+		return broken
+	})
+	if !errors.Is(err, broken) {
+		t.Fatalf("serve = %v, want the replay error", err)
+	}
+}

@@ -182,6 +182,26 @@ func (s *Store) serveStarting() error {
 	return s.serve(snap)
 }
 
+// FailReplay records why the replay failed on the served snapshot and persists
+// it, so the next start, which serves that snapshot, shows the failure instead
+// of an endless "starting". The meter is expected to stop with the error.
+func (s *Store) FailReplay(cause error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var snap PlanSnapshot
+	if err := json.Unmarshal(s.ServedSnapshot(), &snap); err != nil {
+		slog.Warn("record replay failure failed", "err", err)
+		return
+	}
+	snap.Starting = true
+	snap.ReplayError = cause.Error()
+	if err := s.serve(snap); err != nil {
+		slog.Warn("record replay failure failed", "err", err)
+		return
+	}
+	s.persistServedLocked()
+}
+
 // Load replays the stored history into memory. It stops early when ctx ends.
 func (s *Store) Load(ctx context.Context) error {
 	s.mu.Lock()

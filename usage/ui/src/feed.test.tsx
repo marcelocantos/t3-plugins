@@ -18,6 +18,13 @@ test('a starting meter with nothing persisted is not described as having no read
   expect(feedNote({ starting: true, pending: true, computed_at: computed, backends: [] }, false, at)).toBe('Usage meter is starting…');
 });
 
+test('a meter that failed to replay says why, not just that it is starting', () => {
+  const failed = { starting: true, replay_error: 'replay usage history: disk I/O error', computed_at: computed, backends };
+  expect(feedNote(failed, false, at + 5_000)).toBe('Usage meter cannot start: replay usage history: disk I/O error');
+  expect(feedNote({ ...failed, backends: [], pending: true }, false, at)).toBe('Usage meter cannot start: replay usage history: disk I/O error');
+  expect(feedNote(failed, true, at)).toBeNull();
+});
+
 test('the note goes when the meter is ready, and yields to the error line when it is lost', () => {
   expect(feedNote({ computed_at: computed, backends }, false, at)).toBeNull();
   expect(feedNote({ pending: true, backends: [] }, false, at)).toBe('Waiting for first usage readings…');

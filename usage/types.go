@@ -146,8 +146,12 @@ type PlanSnapshot struct {
 	// Starting is true while the meter replays its history after a start. The
 	// rest of the snapshot is then the previous run's last one, as of its
 	// ComputedAt, or empty and Pending when there is none.
-	Starting bool          `json:"starting,omitempty"`
-	Backends []PlanBackend `json:"backends"`
+	Starting bool `json:"starting,omitempty"`
+	// ReplayError is why the last replay failed, kept on the snapshot the next
+	// start serves so a meter that fails again and again says so, not only
+	// "starting". It goes when a replay succeeds.
+	ReplayError string        `json:"replay_error,omitempty"`
+	Backends    []PlanBackend `json:"backends"`
 	// Pools are accounts of one driver served as one allowance (pool.go). The
 	// member backends are still in Backends.
 	Pools []PlanPool `json:"pools,omitempty"`

@@ -151,7 +151,7 @@ func run() error {
 	defer stop()
 
 	// The meter answers from the persisted snapshot while this runs.
-	start := func(ctx context.Context) error {
+	replay := func(ctx context.Context) error {
 		began := time.Now()
 		if err := store.Load(ctx); err != nil {
 			return fmt.Errorf("replay usage history: %w", err)
@@ -186,6 +186,15 @@ func run() error {
 		// band-change samples) between readings, not only when a reading arrives.
 		go store.RunClock(ctx, *paceInterval)
 		return nil
+	}
+	start := func(ctx context.Context) error {
+		err := replay(ctx)
+		if err != nil && ctx.Err() == nil {
+			// A stop is not a failure; anything else is shown on the next
+			// start's snapshot as well as in the log and the exit status.
+			store.FailReplay(err)
+		}
+		return err
 	}
 	return serve(ctx, listener, handler, start)
 }
@@ -242,7 +251,9 @@ func serve(ctx context.Context, listener net.Listener, handler http.Handler, sta
 		return nil
 	case err := <-started:
 		_ = srv.Close()
-		if ctx.Err() != nil {
+		// Only the stop itself ends a replay cleanly. A replay that fails
+		// while the stop is arriving is still a failure.
+		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return nil
 		}
 		return err

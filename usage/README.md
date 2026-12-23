@@ -126,9 +126,12 @@ The meter answers before that replay finishes. It keeps the served snapshot in t
 from the moment it listens it serves that copy with `"starting": true`; `computed_at` and
 `stale_at` are the copy's own, so its age is visible. With no copy it serves an empty `pending`
 snapshot, also `starting`. After the replay and one scan of T3's caches it publishes a computed
-snapshot and the field goes away. If the replay fails the meter exits with the error.
-`launchd/install.sh` therefore waits for an answer without `starting` before it calls an install
-good. The LaunchAgent is `ProcessType` `Interactive`: at launchd's default class the 0.4 s of
+snapshot and the field goes away. If the replay fails the meter exits with the error, after
+writing it to the persisted snapshot as `replay_error`: launchd starts the meter again, and each
+life serves that copy, `starting` with the error on it, until a replay succeeds. The panel shows
+the error. `launchd/install.sh` therefore waits for an answer without `starting` before it calls
+an install good, and again before it calls a rollback good; it gives up when the meter has died
+and come back with a `replay_error`. The LaunchAgent is `ProcessType` `Interactive`: at launchd's default class the 0.4 s of
 work had not finished after 19 s under a heavy build load (2026-12-23).
 
 `stale` is true only when the provider's status is not `available`. `stale_at` is a deadline:

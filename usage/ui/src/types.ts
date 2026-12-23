@@ -85,6 +85,9 @@ export type PlanSnapshot = {
   // The meter is replaying its history: the rest is the previous run's last snapshot,
   // as of computed_at, or empty and pending.
   starting?: boolean;
+  // Why the meter's last replay failed. A meter that fails to replay stops and is started
+  // again, serving this until a replay succeeds.
+  replay_error?: string;
   error?: string;
   backends?: PlanBackend[];
   // Accounts of one driver served as one allowance; members are backend provider ids.
