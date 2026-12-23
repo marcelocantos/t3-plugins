@@ -12,9 +12,10 @@ import (
 	"strings"
 )
 
-// Advertise atomically publishes a T3 Code plugin discovery offer.
-// Cleanup removes only our exact advertisement; another instance's replacement is left alone.
-func Advertise(baseURL string) (func() error, error) {
+// Advertise atomically publishes a T3 Code plugin discovery offer carrying the identity's secret,
+// in a file only its owner can read. Cleanup removes only our exact advertisement; another
+// instance's replacement is left alone.
+func Advertise(ident *Identity) (func() error, error) {
 	dataHome := os.Getenv("XDG_DATA_HOME")
 	if !filepath.IsAbs(dataHome) {
 		home, err := os.UserHomeDir()
@@ -38,7 +39,8 @@ func Advertise(baseURL string) (func() error, error) {
 		"protocol":   1,
 		"id":         pluginID,
 		"name":       pluginName,
-		"connection": map[string]string{"kind": "server", "baseUrl": baseURL},
+		"connection": map[string]string{"kind": "server", "baseUrl": ident.BaseURL},
+		"secret":     ident.Secret,
 	})
 	if err != nil {
 		return nil, err
@@ -54,6 +56,10 @@ func Advertise(baseURL string) (func() error, error) {
 		return nil, err
 	}
 	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return nil, err
+	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return nil, err

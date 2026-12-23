@@ -126,17 +126,25 @@ func run() error {
 	}
 	defer func() { _ = store.Close() }()
 
+	// The advertised baseUrl is the listener's own address, an IP literal as T3 requires.
+	var ident *Identity
+	if *advertise {
+		ident, err = NewIdentity("http://" + listener.Addr().String() + pluginEndpoint)
+		if err != nil {
+			return err
+		}
+	}
 	handler, err := NewHandler(ServerOptions{
 		Store:       store,
 		PublicHosts: extras,
+		Identity:    ident,
 	})
 	if err != nil {
 		return err
 	}
 
-	baseURL := "http://" + listener.Addr().String() + pluginEndpoint
-	if *advertise {
-		cleanup, err := Advertise(baseURL)
+	if ident != nil {
+		cleanup, err := Advertise(ident)
 		if err != nil {
 			return err
 		}
