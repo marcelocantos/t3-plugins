@@ -33,6 +33,27 @@ answers() {
   return 1
 }
 
+# A meter answers before it has replayed its history, so an answer alone does
+# not show that the new binary can read the database. Wait until it stops
+# saying "starting"; give up when it goes silent, as it does if the replay fails.
+settled() {
+  local i body misses=0
+  for ((i = 1; i <= 300; i++)); do
+    if body="$(curl -fsS --max-time 2 "$HEALTH_URL" 2>/dev/null)"; then
+      misses=0
+      case "$body" in
+        *'"starting":true'*) ;;
+        *) return 0 ;;
+      esac
+    else
+      misses=$((misses + 1))
+      if [[ "$misses" -ge 5 ]]; then return 1; fi
+    fi
+    sleep 1 || return 1
+  done
+  return 1
+}
+
 stop() {
   if ! loaded; then return 0; fi
   launchctl bootout "$SERVICE" || return 1
@@ -175,6 +196,10 @@ RESTART_ATTEMPTED=1
 start
 if ! answers 20; then
   echo "$LABEL did not answer at $HEALTH_URL" >&2
+  exit 1
+fi
+if ! settled; then
+  echo "$LABEL answered but did not finish replaying its history" >&2
   exit 1
 fi
 echo "Installed and started $LABEL -> $BIN_PATH (answers at $HEALTH_URL)"

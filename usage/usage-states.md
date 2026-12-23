@@ -45,6 +45,15 @@ exactly one way a glance can catch: stale has a dimmed fill, missing has none an
 dashed. Dimmed means the fill is drawn at 50% opacity; nothing else about the bar
 changes.
 
+### While the meter starts
+
+A restarted meter answers before it has replayed its history. Until then the
+snapshot has `starting: true` and is the previous run's last one, with its own
+`computed_at` and `stale_at`. The bars follow the rules above unchanged: starting is
+neither stale nor missing. A surface that shows text may add that the meter is
+starting and how old the figures are (the panel does). With nothing persisted the
+snapshot is also `pending` with no providers, and no bars are drawn.
+
 ## A reading always shows
 
 A window with a reading, 0% and anything under 1% included, draws its fill at a
@@ -65,8 +74,10 @@ stale draws the last known fill.
   widget used to keep drawing it. Reversed 2026-12-23 (the Overseer's choice; the
   owner can reverse it): `pace_percent` follows the clock, not the reading, so the
   marker stays meaningful on a stale bar, and the half-strength fill alone says the
-  reading is old. The T3 panel draws it now; the Jevons pad and the Android widget
-  still hide it on a stale bar and are due to follow.
+  reading is old. The T3 panel and the Android widget draw it. The Jevons pad does
+  not yet: its tick (the served `pace_line` read at the pad's own clock) is drawn
+  only while the reading is current (`draw_meter` in Jevons'
+  `internal/padmod/bundle/usage.luau`).
 - Exhausted keeps its marker (all three agreed).
 - The green "open" outline for a window with under 1% used is withdrawn (owner:
   "just always show the little green divot").

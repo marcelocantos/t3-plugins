@@ -23,6 +23,10 @@
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
+	<!-- Panels and routing wait on the meter. Without a class launchd holds it at
+	     priority 20, and under build load a start needing 0.4 s of CPU had not answered after 19 s. -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
 	<key>ExitTimeOut</key>
 	<integer>10</integer>
 	<key>SoftResourceLimits</key>

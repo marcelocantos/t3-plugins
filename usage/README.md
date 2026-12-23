@@ -121,6 +121,16 @@ sample whose band differs from the one before it.
 SQLite is the audit trail and the restart store. A restart reproduces the same snapshot from
 the rows `RecordReading` already wrote.
 
+The meter answers before that replay finishes. It keeps the served snapshot in the
+`served_snapshot` table (written on a clean stop, and at least every 5 minutes for a crash), and
+from the moment it listens it serves that copy with `"starting": true`; `computed_at` and
+`stale_at` are the copy's own, so its age is visible. With no copy it serves an empty `pending`
+snapshot, also `starting`. After the replay and one scan of T3's caches it publishes a computed
+snapshot and the field goes away. If the replay fails the meter exits with the error.
+`launchd/install.sh` therefore waits for an answer without `starting` before it calls an install
+good. The LaunchAgent is `ProcessType` `Interactive`: at launchd's default class the 0.4 s of
+work had not finished after 19 s under a heavy build load (2026-12-23).
+
 `stale` is true only when the provider's status is not `available`. `stale_at` is a deadline:
 the earlier of the last success plus an allowance and the earliest window `resets_at`. The
 allowance is `max(15 min, shortest window length / 28)` over the provider's windows: 15 minutes

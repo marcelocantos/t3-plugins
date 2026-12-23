@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -87,21 +88,13 @@ func run() error {
 		return fmt.Errorf("--pace-interval must be positive")
 	}
 
-	store, err := OpenStore(*dbPath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = store.Close() }()
-
-	if *importJevons != "" {
-		canon, legacy, err := store.ImportJevonsDB(*importJevons)
+	if *importJevons != "" && *importOnly {
+		store, err := OpenStore(*dbPath)
 		if err != nil {
-			return fmt.Errorf("import jevons db: %w", err)
+			return err
 		}
-		slog.Info("imported historical usage", "canonical_rows", canon, "legacy_rows", legacy, "source", *importJevons)
-		if *importOnly {
-			return nil
-		}
+		defer func() { _ = store.Close() }()
+		return importJevonsHistory(store, *importJevons)
 	}
 
 	host, _, err := net.SplitHostPort(*listen)
@@ -120,6 +113,19 @@ func run() error {
 		}
 	}
 
+	// The port comes first, so a second meter fails before it opens the database.
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Close() }()
+
+	store, err := OpenStarting(*dbPath, time.Now)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+
 	handler, err := NewHandler(ServerOptions{
 		Store:       store,
 		PublicHosts: extras,
@@ -127,12 +133,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-
-	listener, err := net.Listen("tcp", *listen)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = listener.Close() }()
 
 	baseURL := "http://" + listener.Addr().String() + pluginEndpoint
 	if *advertise {
@@ -150,23 +150,61 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	poller := NewPoller(*cachesDir, store, *pollInterval)
-	if *agyInterval > 0 {
-		if bin := findAgy(*agyPath); bin != "" {
-			poller.Deferred = map[string]bool{agyUsageProvider: true}
-			agy := &AgyUsagePoller{Binary: bin, CachesDir: *cachesDir, Store: store, Interval: *agyInterval}
-			go agy.Run(ctx)
-		} else {
-			slog.Warn("agy not found; Antigravity limits stay as T3 reports them")
+	// The meter answers from the persisted snapshot while this runs.
+	start := func(ctx context.Context) error {
+		began := time.Now()
+		if err := store.Load(ctx); err != nil {
+			return fmt.Errorf("replay usage history: %w", err)
 		}
+		if *importJevons != "" {
+			if err := importJevonsHistory(store, *importJevons); err != nil {
+				return err
+			}
+		}
+		poller := NewPoller(*cachesDir, store, *pollInterval)
+		var agy *AgyUsagePoller
+		if *agyInterval > 0 {
+			if bin := findAgy(*agyPath); bin != "" {
+				poller.Deferred = map[string]bool{agyUsageProvider: true}
+				agy = &AgyUsagePoller{Binary: bin, CachesDir: *cachesDir, Store: store, Interval: *agyInterval}
+			} else {
+				slog.Warn("agy not found; Antigravity limits stay as T3 reports them")
+			}
+		}
+		// One scan before the first computed snapshot: the instances' names,
+		// badges and pools come from the caches, not the database.
+		poller.PollOnce(time.Now().UTC())
+		if err := store.Ready(); err != nil {
+			return err
+		}
+		slog.Info("replayed usage history", "elapsed", time.Since(began).Round(time.Millisecond))
+		if agy != nil {
+			go agy.Run(ctx)
+		}
+		go poller.Run(ctx)
+		// Pace moves with the clock: re-encode the served snapshot (and record
+		// band-change samples) between readings, not only when a reading arrives.
+		go store.RunClock(ctx, *paceInterval)
+		return nil
 	}
-	// Perform one synchronous scan before serving so first request is warm.
-	poller.PollOnce(time.Now().UTC())
-	go poller.Run(ctx)
-	// Pace moves with the clock: re-encode the served snapshot (and record
-	// band-change samples) between readings, not only when a reading arrives.
-	go store.RunClock(ctx, *paceInterval)
+	return serve(ctx, listener, handler, start)
+}
 
+func importJevonsHistory(store *Store, path string) error {
+	canon, legacy, err := store.ImportJevonsDB(path)
+	if err != nil {
+		return fmt.Errorf("import jevons db: %w", err)
+	}
+	slog.Info("imported historical usage", "canonical_rows", canon, "legacy_rows", legacy, "source", path)
+	return nil
+}
+
+// serve answers on listener at once and runs start beside it. It returns when
+// ctx ends, the server fails, or start fails: a meter that cannot replay its
+// history stops with the error rather than serve old figures for ever. start
+// has always returned by the time serve does.
+func serve(ctx context.Context, listener net.Listener, handler http.Handler, start func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -175,6 +213,17 @@ func run() error {
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
+	started := make(chan error, 1)
+	var starting sync.WaitGroup
+	starting.Add(1)
+	go func() {
+		defer starting.Done()
+		if err := start(ctx); err != nil {
+			started <- err
+		}
+	}()
+	defer starting.Wait()
+	defer cancel()
 
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"type":     "ready",
@@ -191,9 +240,15 @@ func run() error {
 			return err
 		}
 		return nil
+	case err := <-started:
+		_ = srv.Close()
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
 		return srv.Shutdown(shutdown)
 	}
 }

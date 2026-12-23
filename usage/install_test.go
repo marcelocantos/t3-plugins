@@ -36,7 +36,18 @@ kickstart)
   cp "$T3_USAGE_BIN" "$STUB/running" ;;
 esac
 `
-	stubCurl  = "#!/bin/sh\n[ -f \"$STUB/loaded\" ] && grep -q good \"$STUB/running\"\n"
+	// A binary holding "slow" says it is starting for four requests and then
+	// answers in full; one holding "dies" says so twice and goes silent.
+	stubCurl = `#!/bin/sh
+[ -f "$STUB/loaded" ] && grep -q good "$STUB/running" || exit 7
+if grep -q -e slow -e dies "$STUB/running"; then
+  echo x >> "$STUB/requests"
+  n=$(wc -l < "$STUB/requests")
+  if grep -q dies "$STUB/running" && [ "$n" -gt 2 ]; then exit 7; fi
+  if [ "$n" -le 4 ]; then echo '{"pending":false,"starting":true}'; exit 0; fi
+fi
+echo '{"pending":false}'
+`
 	stubSleep = "#!/bin/sh\nexit 0\n"
 )
 
@@ -152,6 +163,35 @@ func TestInstallSucceedsWhenTheNewMeterAnswers(t *testing.T) {
 	}
 	if strings.Contains(callsOf(t, r), "bootout") {
 		t.Fatal("an unchanged plist must be restarted in place, not unloaded")
+	}
+}
+
+// The meter answers while it replays its history; the install waits it out.
+func TestInstallWaitsForTheReplay(t *testing.T) {
+	r := newInstall(t, "good-slow", "good-old", true)
+	r.renderPlist(t)
+	if code, out := r.install(t); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if got := r.binary(t); got != "good-slow" {
+		t.Fatalf("binary = %q, want the new one kept", got)
+	}
+	if n := strings.Count(readInstallFile(t, filepath.Join(r.stub, "requests")), "x"); n != 5 {
+		t.Fatalf("install finished after %d requests, want the first complete answer (5)", n)
+	}
+}
+
+// A meter that answers "starting" and then stops, because the replay failed,
+// is not an installed meter.
+func TestInstallRestoresWhenTheReplayFails(t *testing.T) {
+	r := newInstall(t, "good-dies", "good-old", true)
+	r.renderPlist(t)
+	code, out := r.install(t)
+	if code == 0 || !strings.Contains(out, "did not finish replaying") || !strings.Contains(out, "answers again") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if got := r.binary(t); got != "good-old" {
+		t.Fatalf("binary = %q, want the previous one restored", got)
 	}
 }
 

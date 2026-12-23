@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -30,6 +31,9 @@ const (
 	// reading of it is stale: 1/28 gives 6 h for a week.
 	staleWindowFraction = 28
 	maxHistoryPoints    = 80
+	// persistServedEvery bounds how old the persisted copy of the served
+	// snapshot can be after a crash. A clean stop writes the latest one.
+	persistServedEvery = 5 * time.Minute
 )
 
 // staleAfter is how long a provider's reading stays current. The reading is one
@@ -88,6 +92,13 @@ type Store struct {
 	// served is the pre-encoded snapshot. Readers load the pointer and write
 	// the bytes; a publisher stores a new slice and never mutates the old one.
 	served atomic.Pointer[[]byte]
+
+	// starting is true from OpenStarting until Ready. Until then the served
+	// snapshot stays the previous run's, marked starting, and nothing computed
+	// from half-loaded memory is published.
+	starting bool
+	// persistedAt is the clock instant of the last persisted served snapshot.
+	persistedAt time.Time
 }
 
 // OpenStore opens (or creates) the SQLite database at path.
@@ -98,6 +109,26 @@ func OpenStore(path string) (*Store, error) {
 // OpenStoreWithClock is OpenStore with the clock that served pace, bands and
 // band-change samples are computed at.
 func OpenStoreWithClock(path string, now func() time.Time) (*Store, error) {
+	s, err := OpenStarting(path, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Load(context.Background()); err != nil {
+		_ = s.db.Close()
+		return nil, err
+	}
+	if err := s.Ready(); err != nil {
+		_ = s.db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// OpenStarting opens the database without replaying its history, so the meter
+// can answer at once. Until Load and Ready, ServedSnapshot is the last snapshot
+// the previous run persisted, or an empty pending one, with "starting" set.
+// Nothing else may write to the store before Load returns.
+func OpenStarting(path string, now func() time.Time) (*Store, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -119,22 +150,71 @@ func OpenStoreWithClock(path string, now func() time.Time) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	s := &Store{db: db, now: now}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadMemory(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	if err := s.publishLocked(s.now().UTC()); err != nil {
+	s := &Store{db: db, now: now, starting: true}
+	if err := s.serveStarting(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
+// serveStarting publishes what the meter answers until Ready. The persisted
+// snapshot keeps its own computed_at and stale_at, so a client judges its age
+// as it does any other.
+func (s *Store) serveStarting() error {
+	var body []byte
+	err := s.db.QueryRow(`SELECT body FROM served_snapshot WHERE id = 1`).Scan(&body)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read the persisted snapshot: %w", err)
+	}
+	var snap PlanSnapshot
+	if err == nil {
+		err = json.Unmarshal(body, &snap)
+		if err != nil {
+			slog.Warn("persisted snapshot is unreadable; starting without it", "err", err)
+		}
+	}
+	if err != nil {
+		// With no provider states in memory this is the empty pending snapshot.
+		snap = s.snapshotLocked(s.now().UTC())
+	}
+	snap.Starting = true
+	return s.serve(snap)
+}
+
+// Load replays the stored history into memory. It stops early when ctx ends.
+func (s *Store) Load(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reloadMemory(ctx)
+}
+
+// Ready ends the starting state and publishes the first computed snapshot.
+func (s *Store) Ready() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starting = false
+	return s.publishLocked(s.now().UTC())
+}
+
+// Close persists the served snapshot, for the next start to serve at once, and
+// closes the database.
 func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.starting {
+		s.persistServedLocked()
+	}
 	return s.db.Close()
+}
+
+// persistServedLocked stores the served bytes. A failure costs only a warm
+// start, so it is reported and not returned.
+func (s *Store) persistServedLocked() {
+	if _, err := s.db.Exec(`INSERT INTO served_snapshot (id, body) VALUES (1, ?)
+		ON CONFLICT(id) DO UPDATE SET body = excluded.body`, s.ServedSnapshot()); err != nil {
+		slog.Warn("persist served snapshot failed", "err", err)
+	}
 }
 
 func initSchema(db *sql.DB) error {
@@ -170,6 +250,11 @@ CREATE TABLE IF NOT EXISTS legacy_history (
 );
 CREATE INDEX IF NOT EXISTS idx_legacy_history_series
 	ON legacy_history(provider, window, resets_key, fetched_at);
+
+CREATE TABLE IF NOT EXISTS served_snapshot (
+	id   INTEGER PRIMARY KEY CHECK (id = 1),
+	body BLOB NOT NULL
+);
 `
 	_, err := db.Exec(schema)
 	return err
@@ -390,7 +475,7 @@ func (s *Store) ImportJevonsDB(srcPath string) (canonicalCount, legacyCount int,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.reloadMemory(); err != nil {
+	if err := s.reloadMemory(context.Background()); err != nil {
 		return 0, 0, err
 	}
 	if err := s.publishLocked(s.now().UTC()); err != nil {
@@ -474,8 +559,22 @@ func (s *Store) ServedSnapshot() []byte {
 }
 
 func (s *Store) publishLocked(now time.Time) error {
+	if s.starting {
+		return nil
+	}
+	if err := s.serve(s.snapshotLocked(now)); err != nil {
+		return err
+	}
+	if s.persistedAt.IsZero() || now.Sub(s.persistedAt) >= persistServedEvery {
+		s.persistServedLocked()
+		s.persistedAt = now
+	}
+	return nil
+}
+
+func (s *Store) serve(snap PlanSnapshot) error {
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(s.snapshotLocked(now)); err != nil {
+	if err := json.NewEncoder(&buf).Encode(snap); err != nil {
 		return err
 	}
 	body := bytes.Clone(buf.Bytes())
@@ -988,9 +1087,9 @@ func (s *Store) recomputeProfilesLocked() {
 	s.profiles = calculateBurnProfiles(samples)
 }
 
-func (s *Store) reloadMemory() error {
+func (s *Store) reloadMemory(ctx context.Context) error {
 	states := map[string]*providerMem{}
-	rows, err := s.db.Query(`
+	rows, err := s.db.QueryContext(ctx, `
 		SELECT provider, status, reason, plan_type, attempted_at, success_at, reading_json
 		FROM provider_state
 		WHERE provider <> 'bedrock'
@@ -1015,7 +1114,7 @@ func (s *Store) reloadMemory() error {
 
 	history := map[string][]histRow{}
 	var canon []burnSample
-	hrows, err := s.db.Query(`SELECT provider, observed_at, reading_json FROM usage_history ORDER BY id ASC`)
+	hrows, err := s.db.QueryContext(ctx, `SELECT provider, observed_at, reading_json FROM usage_history ORDER BY id ASC`)
 	if err != nil {
 		return err
 	}
@@ -1042,7 +1141,7 @@ func (s *Store) reloadMemory() error {
 	}
 
 	var legacy []burnSample
-	lrows, err := s.db.Query(`
+	lrows, err := s.db.QueryContext(ctx, `
 		SELECT provider, window, fetched_at, resets_key, remaining
 		FROM legacy_history
 		WHERE resets_key <> ''

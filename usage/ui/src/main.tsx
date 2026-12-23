@@ -3,14 +3,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { providerIsStale } from './pace';
-import { detailBackends, stripBackends, type PlanBackend, type PlanSnapshot } from './types';
+import { feedNote, refreshDelay } from './feed';
+import { Provider } from './Provider';
+import { detailBackends, stripBackends, type PlanSnapshot } from './types';
 import { UsageCharts } from './UsageCharts';
-import { UsageWindow } from './UsageWindow';
-import { BackendMark, providerLabel, UsageDetails } from './UsageDetails';
+import { UsageDetails } from './UsageDetails';
 import './usage.css';
 
-const REFRESH_MS = 30_000;
 const FETCH_TIMEOUT_MS = 7_000;
 const CLOCK_MS = 60_000;
 const DETAILS_WIDTH = 620;
@@ -19,32 +18,6 @@ const DETAILS_MAX_HEIGHT = 820;
 const DETAILS_ROW_HEIGHT = 36;
 const DETAILS_NOTE_HEIGHT = 24;
 const DETAILS_HEADER_HEIGHT = 64;
-
-function Provider({ backend, disconnected, now }: { backend: PlanBackend; disconnected: boolean; now: number }) {
-  const label = providerLabel(backend);
-  const windows = Array.isArray(backend.windows) ? backend.windows : [];
-  const stale = providerIsStale(backend, disconnected, now);
-  return (
-    <section className={`plan-group ${stale ? 'plan-stale' : ''}`} aria-label={label}>
-      <span className="plan-icon" title={label}>
-        <BackendMark backend={backend} />
-      </span>
-      <div className="usage-windows">
-        {windows.map((win, i) => (
-          <UsageWindow key={`${win.name}-${win.model}-${i}`} window={win} />
-        ))}
-        {!windows.length && (
-          <div className="plan-win plan-nodata">
-            <div className="plan-track">
-              <div className="plan-bar" aria-label="No usage reading" />
-            </div>
-            <span className="usage-window-label">—</span>
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
 
 function App() {
   const [snapshot, setSnapshot] = useState<PlanSnapshot>();
@@ -124,6 +97,7 @@ function App() {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     let request: AbortController;
+    let delay = refreshDelay(undefined);
     async function refresh() {
       request = new AbortController();
       const timeout = setTimeout(() => request.abort(), FETCH_TIMEOUT_MS);
@@ -134,6 +108,7 @@ function App() {
         if (!data.pending && !Array.isArray(data.backends)) throw new Error('Invalid usage snapshot');
         if (!disposed) {
           setSnapshot(data);
+          delay = refreshDelay(data);
           setError('');
           setNow(Date.now());
         }
@@ -143,7 +118,7 @@ function App() {
         }
       } finally {
         clearTimeout(timeout);
-        if (!disposed) timer = setTimeout(refresh, REFRESH_MS);
+        if (!disposed) timer = setTimeout(refresh, delay);
       }
     }
     void refresh();
@@ -168,6 +143,7 @@ function App() {
   const backends = snapshot?.backends || [];
   const strip = stripBackends(snapshot);
   const detailed = detailBackends(snapshot);
+  const note = feedNote(snapshot, !!error, now);
 
   const closeDetails = () => {
     bridge.current?.postMessage({ type: 'surface.close', surfaceId: surfaceId.current || 'usage-details' });
@@ -207,6 +183,7 @@ function App() {
   if (charts) {
     return (
       <main className="usage-charts-page">
+        {note && <p className="usage-note" role="status">{note}</p>}
         <UsageCharts backends={backends} disconnected={!!error} now={now} />
         {error && <p className="usage-error" role="status">{error}</p>}
       </main>
@@ -216,6 +193,7 @@ function App() {
   if (details) {
     return (
       <main className="usage-detail-page">
+        {note && <p className="usage-note" role="status">{note}</p>}
         <UsageDetails backends={detailed} disconnected={!!error} now={now} />
         {error && <p className="usage-error" role="status">{error}</p>}
       </main>
@@ -251,9 +229,7 @@ function App() {
         </p>
       )}
       {bridgeError && <p className="usage-error" role="status">{bridgeError}</p>}
-      {!snapshot && !error && <p className="usage-note" role="status">Reading usage…</p>}
-      {snapshot?.pending && <p className="usage-note" role="status">Waiting for first usage readings…</p>}
-      {snapshot && !snapshot.pending && !backends.length && <p className="usage-note">No providers reported yet.</p>}
+      {note && <p className="usage-note" role="status">{note}</p>}
       {strip.map((backend, i) => (
         <Provider key={`${backend.provider}-${i}`} backend={backend} disconnected={!!error} now={now} />
       ))}

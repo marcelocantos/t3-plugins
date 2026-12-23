@@ -141,9 +141,13 @@ type PlanSnapshot struct {
 	At string `json:"at"`
 	// ComputedAt is the clock instant the served bands, pressure and pace were
 	// computed at. The meter re-encodes the snapshot every minute.
-	ComputedAt string        `json:"computed_at"`
-	Pending    bool          `json:"pending"`
-	Backends   []PlanBackend `json:"backends"`
+	ComputedAt string `json:"computed_at"`
+	Pending    bool   `json:"pending"`
+	// Starting is true while the meter replays its history after a start. The
+	// rest of the snapshot is then the previous run's last one, as of its
+	// ComputedAt, or empty and Pending when there is none.
+	Starting bool          `json:"starting,omitempty"`
+	Backends []PlanBackend `json:"backends"`
 	// Pools are accounts of one driver served as one allowance (pool.go). The
 	// member backends are still in Backends.
 	Pools []PlanPool `json:"pools,omitempty"`

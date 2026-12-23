@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import contract from '../../testdata/pace-contract.json';
 import { providerIsStale } from './pace';
+import { Provider } from './Provider';
 import { UsageWindow } from './UsageWindow';
 import type { PlanSnapshot, PlanWindow } from './types';
 
@@ -57,11 +58,23 @@ test('missing: hatched, no fill, no marker', () => {
   expect(markup).not.toContain('plan-tri');
 });
 
-test('stale: last known reading, marker kept at the served pace', () => {
-  const w = byLabel('Week');
-  const markup = html(w);
-  expect(markup).toContain('plan-bar-fill');
-  expect(Number(markerAt(markup))).toBeCloseTo(w.pace_percent!, 6);
+test('stale: the provider is dimmed, its last reading filled, the marker at the served pace', () => {
+  const at = Date.parse(snapshot.computed_at!);
+  const [live, dead] = snapshot.backends!;
+  const strip = (backend: typeof live, now: number) =>
+    renderToStaticMarkup(<Provider backend={backend} disconnected={false} now={now} />);
+  expect(strip(live, at)).not.toContain('plan-stale');
+
+  const w = dead.windows![0];
+  const unavailable = strip(dead, at);
+  expect(unavailable).toContain('plan-stale');
+  expect(unavailable).toContain(`width:${w.used_percent}%`);
+  expect(Number(markerAt(unavailable))).toBeCloseTo(w.pace_percent!, 6);
+
+  // Past its deadline, the live provider takes the same look without a new snapshot.
+  const expired = strip(live, Date.parse(live.stale_at!));
+  expect(expired).toContain('plan-stale');
+  expect(Number(markerAt(expired))).toBeCloseTo(live.windows![0].pace_percent!, 6);
 });
 
 test('stale: keeps the served band colour and the marker, no outline', () => {
