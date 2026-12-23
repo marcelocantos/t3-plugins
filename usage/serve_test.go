@@ -136,7 +136,7 @@ func TestServedSnapshotStaleFieldsAreDeadlines(t *testing.T) {
 	}
 	defer store.Close()
 
-	// Earlier than success+defaultStaleAfter, so stale_at is the reset deadline.
+	// Earlier than success plus the stale allowance, so stale_at is the reset deadline.
 	reset := success.Add(5 * time.Minute)
 	if _, err := store.RecordReading(availableReading("claude", success, reset, 40)); err != nil {
 		t.Fatal(err)
@@ -205,12 +205,78 @@ func TestServedSnapshotStaleFieldsAreDeadlines(t *testing.T) {
 	if early[0].StaleAt != "2026-08-01T00:05:00Z" {
 		t.Fatalf("claude stale_at=%v, want the reset deadline", early[0].StaleAt)
 	}
-	if early[1].StaleAt != "2026-08-01T00:15:00Z" {
-		t.Fatalf("codex stale_at=%v, want success plus %s", early[1].StaleAt, defaultStaleAfter)
+	if early[1].StaleAt != "2026-08-01T06:00:00Z" {
+		t.Fatalf("codex stale_at=%v, want success plus 6h for a weekly window", early[1].StaleAt)
 	}
 	// Codex's week starts at success; three days later its pace has moved.
 	e, l := early[1].Windows[0].PacePercent, late[1].Windows[0].PacePercent
 	if e == nil || l == nil || *l <= *e {
 		t.Fatalf("codex pace did not follow the clock: early %v late %v", e, l)
+	}
+}
+
+func TestStaleAfterScalesWithTheShortestWindow(t *testing.T) {
+	win := func(d time.Duration) StoredWindow { return StoredWindow{LimitWindow: int64(d)} }
+	cases := []struct {
+		name    string
+		windows []StoredWindow
+		want    time.Duration
+	}{
+		{"no windows", nil, 15 * time.Minute},
+		{"unknown length", []StoredWindow{win(0)}, 15 * time.Minute},
+		{"5h session", []StoredWindow{win(5 * time.Hour)}, 15 * time.Minute},
+		{"1h", []StoredWindow{win(time.Hour)}, 15 * time.Minute},
+		{"week", []StoredWindow{win(7 * 24 * time.Hour)}, 6 * time.Hour},
+		{"month", []StoredWindow{win(31 * 24 * time.Hour)}, 31 * 24 * time.Hour / 28},
+		{"shortest window decides", []StoredWindow{win(7 * 24 * time.Hour), win(5 * time.Hour)}, 15 * time.Minute},
+		{"unknown length is ignored beside a known one", []StoredWindow{win(0), win(7 * 24 * time.Hour)}, 6 * time.Hour},
+	}
+	for _, c := range cases {
+		if got := staleAfter(c.windows); got != c.want {
+			t.Errorf("%s: staleAfter = %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+// A provider with a 5-hour window stays on the 15-minute deadline in the served
+// snapshot, a weekly-only one gets six hours, and the reset still caps both.
+func TestServedStaleAtFollowsWindowLength(t *testing.T) {
+	success := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	store, err := OpenStoreWithClock(filepath.Join(t.TempDir(), "usage.sqlite"), fixedClock(success))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reset := success.Add(48 * time.Hour)
+	week := availableReading("codex", success, reset, 5)
+	both := availableReading("claude", success, reset, 5)
+	sess := both.Windows[0]
+	sess.Name, sess.LimitWindow = "session", int64(5*time.Hour)
+	both.Windows = append(both.Windows, sess)
+	for _, r := range []StoredReading{week, both} {
+		if _, err := store.RecordReading(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := store.Snapshot(success)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, b := range snap.Backends {
+		got[b.Provider] = b.StaleAt
+	}
+	if got["codex"] != "2026-08-01T06:00:00Z" || got["claude"] != "2026-08-01T00:15:00Z" {
+		t.Fatalf("stale_at = %v", got)
+	}
+	// An hour past the success a weekly-only reading is still current.
+	later, err := store.Snapshot(success.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range later.Backends {
+		if b.Provider == "codex" && b.Stale {
+			t.Fatal("codex stale after an hour")
+		}
 	}
 }

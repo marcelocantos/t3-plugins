@@ -6,8 +6,9 @@ import type { PlanWindow } from './types';
 
 // One bar. Every look comes from the meter's served state, label and pace_percent;
 // docs/usage-states.md specifies each state's drawing. A stale reading is the last
-// known one: its band colour at half strength, no outline, no marker.
-export function UsageWindow({ window: win, stale }: { window: PlanWindow; stale: boolean }) {
+// known one: its band colour at half strength, no outline. The marker stays: pace
+// follows the clock, not the reading.
+export function UsageWindow({ window: win }: { window: PlanWindow }) {
   const paint = formatWindow(win);
   const used = paint.usedPercent;
   const readable = paint.state !== 'missing' && used !== null && win.status !== 'unavailable';
@@ -26,7 +27,7 @@ export function UsageWindow({ window: win, stale }: { window: PlanWindow; stale:
         >
           {readable && paint.state !== 'exhausted' && <span className="plan-bar-fill" style={{ width: `${used}%` }} />}
         </div>
-        {readable && !stale && pace !== null && (
+        {readable && pace !== null && (
           <span className="plan-tri" style={{ left: `${pace}%` }} title="On pace: the meter's expected usage by now" />
         )}
       </div>

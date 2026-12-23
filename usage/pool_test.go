@@ -154,7 +154,8 @@ func TestStalePoolKeepsItsVerdict(t *testing.T) {
 			if want.Band != string(PlanBandOK) || want.Pressure == nil {
 				t.Fatalf("at the reading: %+v", want)
 			}
-			for _, later := range []time.Duration{20 * time.Minute, 72 * time.Hour, 200 * time.Hour} {
+			// Every offset is past the 6 h weekly stale deadline.
+			for _, later := range []time.Duration{7 * time.Hour, 72 * time.Hour, 200 * time.Hour} {
 				got := week(read.Add(later))
 				if got.Band != want.Band || got.Pressure == nil || math.Abs(*got.Pressure-*want.Pressure) > 1e-9 {
 					t.Errorf("after %s: band %q pressure %v, want %q %v", later, got.Band, got.Pressure, want.Band, *want.Pressure)

@@ -31,7 +31,7 @@ function Provider({ backend, disconnected, now }: { backend: PlanBackend; discon
       </span>
       <div className="usage-windows">
         {windows.map((win, i) => (
-          <UsageWindow key={`${win.name}-${win.model}-${i}`} window={win} stale={stale} />
+          <UsageWindow key={`${win.name}-${win.model}-${i}`} window={win} />
         ))}
         {!windows.length && (
           <div className="plan-win plan-nodata">

@@ -11,7 +11,7 @@ test that draws it.
 | Field | Where | Meaning |
 |---|---|---|
 | `state` | window | `exhausted` (nothing left), `normal` (any reading with something left, 0% included) or `missing` (no usable reading) |
-| `stale`, `stale_at` | provider | the reading is not current. One rule on every surface: stale when `stale` is true, or when `stale_at` is set and the surface's clock has reached it, or when the surface has lost the meter (a feed problem or a pending replica). `stale` already means the provider is not `available`; no surface reads `status` for it, and none has an age limit of its own |
+| `stale`, `stale_at` | provider | the reading is not current. `stale_at` is the last success plus an allowance scaled to the provider's shortest window (below), or the earliest window reset if that is sooner. One rule on every surface: stale when `stale` is true, or when `stale_at` is set and the surface's clock has reached it, or when the surface has lost the meter (a feed problem or a pending replica). `stale` already means the provider is not `available`; no surface reads `status` for it, and none has an age limit of its own |
 | `used_percent`, `remaining_percent` | window | always both, when either is known |
 | `pace_percent`, `pace_basis` | window | where the marker sits: the history-derived expected used percent (`profile`), or elapsed time when the meter has no usable history for the window (`elapsed`, never silent: the value is labelled) |
 | `band` | window | the colour of the fill (`ok` green, `ahead` amber, `hot` red, `under` blue, `locked` purple). For an unavailable provider it is the band the last reading had when it was taken, so a stale bar keeps its colour and no surface digs it out of history. A pool is stale when any member is unavailable or past its `stale_at`, and then keeps the band of its members' readings the same way |
@@ -24,8 +24,20 @@ test that draws it.
 |---|---|---|---|---|
 | normal | from the bottom (or left) up to `used_percent`, in the band's colour, never shorter than the minimum below | none | at `pace_percent` | the true `used_percent` |
 | exhausted | none: the bar is empty | 1 px inset red | at `pace_percent` | 0% left; `used_percent` stays true |
-| stale | the last known reading in its band colour, dimmed to half strength | none | not drawn | the last known figure, with "last known" and its age wherever the surface shows text |
+| stale | the last known reading in its band colour, dimmed to half strength | none | at `pace_percent` | the last known figure, with "last known" and its age wherever the surface shows text |
 | missing | none | dashed grey (hatched where the surface cannot dash) | not drawn | none (an em dash) |
+
+### How long a reading stays current
+
+A reading is one fetch of a provider, so the provider has one deadline, and the
+meter sets it from the provider's shortest window, the one whose figures move
+fastest: `stale_after = max(15 min, shortest window length / 28)`. A 5-hour session
+window gets the 15 minute floor, a week gets 6 hours, a month about 27 hours. A
+window with no known length counts as the floor. T3 refreshes an idle provider's
+cache only while the provider is in use, so a flat 15 minutes made every idle
+provider with only slow windows fade within minutes of its last use (the Codex bar,
+2026-12-23). A provider is also stale from its earliest window reset on, whatever
+the allowance, and whenever its status is not `available`.
 
 A stale provider shows the stale look for each of its windows, whatever their state
 (an exhausted window stays empty, with no outline). Stale differs from missing in
@@ -50,12 +62,16 @@ stale draws the last known fill.
 ## Choices made where surfaces disagreed (2026-12-17)
 
 - The marker is hidden on a stale reading (the pad's treatment); the panel and the
-  widget used to keep drawing it.
+  widget used to keep drawing it. Reversed 2026-12-23 (the Overseer's choice; the
+  owner can reverse it): `pace_percent` follows the clock, not the reading, so the
+  marker stays meaningful on a stale bar, and the half-strength fill alone says the
+  reading is old. The T3 panel draws it now; the Jevons pad and the Android widget
+  still hide it on a stale bar and are due to follow.
 - Exhausted keeps its marker (all three agreed).
 - The green "open" outline for a window with under 1% used is withdrawn (owner:
   "just always show the little green divot").
 - Stale has one look on every surface (2026-12-17, the Overseer's choice; one sentence
   from the owner changes it): the last known reading in its band colour, dimmed, with
-  "last known" and its age where text is shown, and no marker. This keeps the owner's
-  earlier ruling for the widget (2026-10, a retained reading keeps its measured
+  "last known" and its age where text is shown (the marker rule is amended above).
+  This keeps the owner's earlier ruling for the widget (2026-10, a retained reading keeps its measured
   palette). The pad used to draw stale grey and the panel hatched it.

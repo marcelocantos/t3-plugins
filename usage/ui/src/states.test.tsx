@@ -14,7 +14,7 @@ import type { PlanSnapshot, PlanWindow } from './types';
 const snapshot = contract as unknown as PlanSnapshot;
 const fresh = snapshot.backends![0].windows!;
 const byLabel = (label: string): PlanWindow => fresh.find((w) => w.label === label)!;
-const html = (w: PlanWindow, stale = false) => renderToStaticMarkup(<UsageWindow window={w} stale={stale} />);
+const html = (w: PlanWindow) => renderToStaticMarkup(<UsageWindow window={w} />);
 const markerAt = (markup: string) => /class="plan-tri" style="left:([0-9.]+)%"/.exec(markup)?.[1];
 
 test('the marker sits at the meter\'s pace_percent, not at elapsed time', () => {
@@ -57,21 +57,22 @@ test('missing: hatched, no fill, no marker', () => {
   expect(markup).not.toContain('plan-tri');
 });
 
-test('stale: last known reading without a marker', () => {
-  const markup = html(byLabel('Week'), true);
+test('stale: last known reading, marker kept at the served pace', () => {
+  const w = byLabel('Week');
+  const markup = html(w);
   expect(markup).toContain('plan-bar-fill');
-  expect(markup).not.toContain('plan-tri');
+  expect(Number(markerAt(markup))).toBeCloseTo(w.pace_percent!, 6);
 });
 
-test('stale: keeps the served band colour, no marker, no outline', () => {
+test('stale: keeps the served band colour and the marker, no outline', () => {
   const stale = snapshot.backends![1];
   expect(stale.stale).toBe(true);
   const w = stale.windows![0];
   expect(w.band).toBeTruthy();
-  const markup = html(w, true);
+  const markup = html(w);
   expect(markup).toContain('plan-bar-fill');
   expect(markup).not.toContain('plan-no-band');
-  expect(markup).not.toContain('plan-tri');
+  expect(markerAt(markup)).toBeDefined();
   expect(markup).not.toContain('plan-exhausted');
 });
 

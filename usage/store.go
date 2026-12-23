@@ -23,9 +23,31 @@ import (
 )
 
 const (
-	defaultStaleAfter = 15 * time.Minute
-	maxHistoryPoints  = 80
+	// minStaleAfter is the shortest a reading may stay current, and the
+	// allowance for a window whose length is unknown.
+	minStaleAfter = 15 * time.Minute
+	// staleWindowFraction is how much of a window's length may pass before a
+	// reading of it is stale: 1/28 gives 6 h for a week.
+	staleWindowFraction = 28
+	maxHistoryPoints    = 80
 )
+
+// staleAfter is how long a provider's reading stays current. The reading is one
+// fetch, so one deadline covers all its windows; it is set by the shortest
+// window, the one whose figures move fastest, as a fraction of that window's
+// length with a floor of minStaleAfter. A 5-hour session window gets the floor
+// (15 min), a week 6 h, a month about 27 h. T3 refreshes an idle provider's
+// cache rarely, so a flat 15 minutes made every idle provider with only slow
+// windows look stale. A reading with no known window length gets the floor.
+func staleAfter(windows []StoredWindow) time.Duration {
+	var shortest time.Duration
+	for _, w := range windows {
+		if d := time.Duration(w.LimitWindow); d > 0 && (shortest == 0 || d < shortest) {
+			shortest = d
+		}
+	}
+	return max(minStaleAfter, shortest/staleWindowFraction)
+}
 
 // providerMem is one provider_state row kept in memory.
 type providerMem struct {
@@ -514,7 +536,7 @@ func (s *Store) snapshotLocked(now time.Time) PlanSnapshot {
 		var staleAt time.Time
 		if hasSuccess == nil && !successTime.IsZero() {
 			fetchedAt = st.successAt
-			staleAt = successTime.Add(defaultStaleAfter)
+			staleAt = successTime.Add(staleAfter(reading.Windows))
 		}
 
 		firstObs := earliestObservationBound(reading.Windows)

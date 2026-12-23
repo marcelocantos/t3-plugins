@@ -122,7 +122,10 @@ SQLite is the audit trail and the restart store. A restart reproduces the same s
 the rows `RecordReading` already wrote.
 
 `stale` is true only when the provider's status is not `available`. `stale_at` is a deadline:
-the earlier of the last success plus 15 minutes and the earliest window `resets_at`. Clients
+the earlier of the last success plus an allowance and the earliest window `resets_at`. The
+allowance is `max(15 min, shortest window length / 28)` over the provider's windows: 15 minutes
+for a 5-hour window, 6 hours for a week, about 27 hours for a month, 15 minutes when no window
+length is known (`staleAfter` in `store.go`). Clients
 compare that deadline with their own clock. `age_seconds` is not served; clients derive age
 from `success_at` / `fetched_at`.
 
