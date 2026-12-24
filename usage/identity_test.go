@@ -18,24 +18,39 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-// The vector was computed with node:crypto from the v2 message
-// "t3code-plugin-proof-v2\n" + ctx + "\n" + id + "\n" + baseUrl + "\n" + nonce, shared by every
-// plugin repo. Proof binds this package's own pluginID, so the vector goes through proofFor.
+// T3's published test vector (docs/operations/panel-plugins.md, "Proving identity", in the T3
+// Code repo). Proof binds this package's own pluginID, so the vector goes through proofFor.
 const (
-	vectorSecret = "test-secret-0123456789abcdefghijklmnopqrstuv"
+	vectorSecret = "t3code-test-vector-secret-0123456789abcdef"
 	vectorID     = "github.com/example/example"
 	vectorURL    = "http://127.0.0.1:49152/plugins/t3"
 	vectorNonce  = "00112233445566778899aabbccddeeff"
 )
 
-func TestProofMatchesTheSharedVector(t *testing.T) {
+func TestProofMatchesT3sPublishedVector(t *testing.T) {
 	got := proofFor(vectorSecret, proofProbe, vectorID, vectorURL, vectorNonce)
-	if want := "ab1b8786651afb6bb9311e38202ed656fb3cac5bf103e95f2dfe000273ac808a"; got != want {
+	if want := "7b0598f367d35fadc25c5981790b2f08e694dd9ead7d96835707448dc574f627"; got != want {
 		t.Fatalf("probe proof %s, want %s", got, want)
 	}
 	got = proofFor(vectorSecret, proofWS, vectorID, vectorURL, vectorNonce)
-	if want := "c62c11831933df01340646e809349c2fa9e1051d3a864c27d85f1fb242299f0a"; got != want {
+	if want := "befdf9c1832237598f0e58883c735ac32f3d7a007ce396703dc704fad011c78a"; got != want {
 		t.Fatalf("ws proof %s, want %s", got, want)
+	}
+}
+
+func TestNonceMustBeBoundedLowercaseHex(t *testing.T) {
+	for nonce, want := range map[string]bool{
+		vectorNonce:                          true,
+		strings.Repeat("a", maxNonceLen):     true,
+		strings.Repeat("a", maxNonceLen+1):   false,
+		"":                                   false,
+		"00112233445566778899AABBCCDDEEFF":   false,
+		"0011zz":                             false,
+		"00112233445566778899aabbccddeeff\n": false,
+	} {
+		if got := usableNonce(nonce); got != want {
+			t.Errorf("usableNonce(%q) = %v, want %v", nonce, got, want)
+		}
 	}
 }
 

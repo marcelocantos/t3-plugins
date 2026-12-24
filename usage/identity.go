@@ -71,7 +71,16 @@ func proofFor(secret, context, id, baseURL, nonce string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// usableNonce reports whether T3's challenge is something worth answering.
+// usableNonce reports whether T3's challenge is something worth answering: a non-empty, bounded
+// string of lowercase hex, as T3 sends.
 func usableNonce(nonce string) bool {
-	return nonce != "" && len(nonce) <= maxNonceLen
+	if nonce == "" || len(nonce) > maxNonceLen {
+		return false
+	}
+	for i := 0; i < len(nonce); i++ {
+		if c := nonce[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
