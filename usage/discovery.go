@@ -7,10 +7,26 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+// advertisableAddr reports why a listener cannot be advertised. T3 Code connects only to 127.0.0.1
+// and [::1], and the manifest must name the address the listener is bound to; a listener on any
+// other address (127.0.0.2, 0.0.0.0, a LAN address) is not reachable that way, and advertising the
+// address T3 would use lets another process bind it and relay T3's challenges.
+func advertisableAddr(addr net.Addr) error {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok || tcp.Port <= 0 {
+		return fmt.Errorf("%v is not a bound TCP address", addr)
+	}
+	if !tcp.IP.Equal(net.IPv4(127, 0, 0, 1)) && !tcp.IP.Equal(net.IPv6loopback) {
+		return fmt.Errorf("T3 Code connects only to 127.0.0.1 and [::1], so a listener on %s is not advertised", tcp.IP)
+	}
+	return nil
+}
 
 // Advertise atomically publishes a T3 Code plugin discovery offer carrying the identity's secret,
 // in a file only its owner can read. Cleanup removes only our exact advertisement; another

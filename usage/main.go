@@ -126,12 +126,17 @@ func run() error {
 	}
 	defer func() { _ = store.Close() }()
 
-	// The advertised baseUrl is the listener's own address, an IP literal as T3 requires.
+	// The advertised baseUrl is the listener's own address, an IP literal as
+	// T3 requires. A listener that cannot be advertised, or an advertisement
+	// that cannot be written, costs T3 discovery only: the meter keeps
+	// serving /api/plan-usage and the failure is logged.
 	var ident *Identity
 	if *advertise {
-		ident, err = NewIdentity("http://" + listener.Addr().String() + pluginEndpoint)
-		if err != nil {
-			return err
+		if err := advertisableAddr(listener.Addr()); err != nil {
+			slog.Error("T3 plugin not advertised", "error", err)
+		} else if ident, err = NewIdentity("http://" + listener.Addr().String() + pluginEndpoint); err != nil {
+			slog.Error("T3 plugin not advertised", "error", err)
+			ident = nil
 		}
 	}
 	handler, err := NewHandler(ServerOptions{
@@ -146,13 +151,14 @@ func run() error {
 	if ident != nil {
 		cleanup, err := Advertise(ident)
 		if err != nil {
-			return err
+			slog.Error("T3 plugin not advertised", "error", err)
+		} else {
+			defer func() {
+				if err := cleanup(); err != nil {
+					slog.Error("remove usage advertisement", "error", err)
+				}
+			}()
 		}
-		defer func() {
-			if err := cleanup(); err != nil {
-				slog.Error("remove usage advertisement", "error", err)
-			}
-		}()
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -251,6 +257,13 @@ func serve(ctx context.Context, listener net.Listener, handler http.Handler, sta
 		return err
 	}
 
+	// Only the stop itself ends a replay cleanly. A replay that fails while
+	// the stop is arriving is still a failure.
+	failed := func(err error) bool {
+		stopped := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+		return !(ctx.Err() != nil && stopped)
+	}
+
 	select {
 	case err := <-done:
 		if !errors.Is(err, http.ErrServerClosed) {
@@ -259,15 +272,25 @@ func serve(ctx context.Context, listener net.Listener, handler http.Handler, sta
 		return nil
 	case err := <-started:
 		_ = srv.Close()
-		// Only the stop itself ends a replay cleanly. A replay that fails
-		// while the stop is arriving is still a failure.
-		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return nil
+		if failed(err) {
+			return err
 		}
-		return err
+		return nil
 	case <-ctx.Done():
 		shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		return srv.Shutdown(shutdown)
+		shutdownErr := srv.Shutdown(shutdown)
+		// The stop and a replay's failure can arrive together, and select
+		// picks either at random. Let the replay finish and report what it
+		// returned, so a failure is never lost to the order they were seen in.
+		starting.Wait()
+		select {
+		case err := <-started:
+			if failed(err) {
+				return err
+			}
+		default:
+		}
+		return shutdownErr
 	}
 }
